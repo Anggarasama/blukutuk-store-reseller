@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel Reseller — Blukutuk³ Store</title>
+<style>
+  :root{
+    --bg:#eef1fb; --surface:#ffffff; --surface-2:#f6f7fe; --text:#1e1b3a; --muted:#6b7194;
+    --border:#dfe4f5; --input-bg:#ffffff; --indigo:#4f46e5; --violet:#7c3aed; --cyan:#0891b2;
+    --pink:#db2777; --green:#059669; --red:#dc2626; --amber:#d97706;
+    --shadow:0 8px 28px rgba(30,27,75,.10); --shadow-lg:0 14px 40px rgba(30,27,75,.16); --radius:18px;
+    --tap:48px;
+  }
+  html[data-theme="dark"]{
+    --bg:#0e1020; --surface:#1a1d33; --surface-2:#22264a; --text:#e8eaf6; --muted:#9aa0c3;
+    --border:#2d3252; --input-bg:#232742;
+    --shadow:0 8px 28px rgba(0,0,0,.45); --shadow-lg:0 14px 40px rgba(0,0,0,.55);
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.6;font-size:16px;transition:background .25s,color .25s}
+  :focus-visible{outline:3px solid rgba(79,70,229,.55);outline-offset:2px;border-radius:8px}
+
+  header{background:linear-gradient(120deg,#1e1b4b 0%,#312e81 45%,#0e7490 100%);color:#fff;padding:16px 16px 18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;box-shadow:0 4px 20px rgba(30,27,75,.35);position:relative;overflow:hidden}
+  header::after{content:'';position:absolute;right:-60px;top:-80px;width:280px;height:280px;border-radius:50%;background:radial-gradient(circle,rgba(244,114,182,.35),transparent 70%);pointer-events:none}
+  .logo{font-size:22px;font-weight:900;letter-spacing:.3px;line-height:1.25}
+  .logo span{background:linear-gradient(90deg,#fbbf24,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{color:#c7d2fe;font-size:14px;margin-top:2px}
+  .head-right{margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .who{font-size:14px;color:#c7d2fe;text-align:right;line-height:1.4}
+  .who b{color:#fff;font-size:15px}
+  .theme-btn{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);color:#fff;width:var(--tap);height:var(--tap);min-width:var(--tap);border-radius:50%;font-size:20px;cursor:pointer;flex:0 0 auto}
+  .theme-btn:hover{background:rgba(255,255,255,.26)}
+
+  main{max-width:860px;margin:0 auto;padding:12px 14px 64px}
+  section{display:none}
+  section.active{display:block;animation:fadeIn .25s ease}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:20px;box-shadow:var(--shadow);padding:18px;margin:14px 0;position:relative;overflow:hidden}
+  .card::before{content:'';position:absolute;top:0;left:0;right:0;height:5px;background:linear-gradient(90deg,var(--indigo),var(--violet),var(--cyan),var(--pink))}
+  .card.plain::before{display:none}
+  .card.plain{padding:16px;border-radius:16px}
+  h2{margin:0 0 8px;font-size:21px;line-height:1.3}
+  h3{margin:18px 0 8px;font-size:17px;line-height:1.35}
+  p.muted{color:var(--muted);font-size:14px;margin:6px 0;line-height:1.6}
+
+  input,select,textarea{width:100%;min-height:var(--tap);padding:12px 14px;border:1.5px solid var(--border);border-radius:14px;font:inherit;font-size:16px;background:var(--input-bg);color:var(--text)}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--indigo);box-shadow:0 0 0 3px rgba(79,70,229,.18)}
+  input[type="checkbox"]{width:22px;height:22px;min-height:22px;accent-color:var(--indigo);flex:0 0 auto;padding:0}
+  label{font-size:14px;color:var(--muted);display:block;margin:12px 0 6px;font-weight:600;line-height:1.45}
+  .row{display:grid;grid-template-columns:1fr;gap:0 12px}
+  @media(min-width:640px){.row{grid-template-columns:1fr 1fr}}
+
+  button.btn{background:linear-gradient(120deg,var(--indigo),var(--violet));color:#fff;border:0;min-height:var(--tap);padding:12px 18px;border-radius:14px;cursor:pointer;font-size:15px;font-weight:700;box-shadow:0 4px 14px rgba(79,70,229,.35)}
+  button.btn:hover{filter:brightness(1.06)}
+  button.btn:active{transform:scale(.97)}
+  button.btn:disabled{opacity:.55;cursor:wait}
+  button.btn.ghost{background:var(--surface);color:var(--text);border:1.5px solid var(--border);box-shadow:none}
+  button.btn.green{background:linear-gradient(120deg,#059669,#10b981);box-shadow:0 4px 14px rgba(5,150,105,.35)}
+  button.btn.danger{background:linear-gradient(120deg,#dc2626,#f43f5e);box-shadow:0 4px 14px rgba(220,38,38,.3)}
+  button.btn.sm{min-height:44px;padding:10px 14px;font-size:14px;border-radius:11px}
+  .flex{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .flex>.btn:not(.sm){flex:1 1 auto}
+  .flex>.btn.sm{flex:0 1 auto}
+
+  .badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;background:#e0e7ff;color:#3730a3;line-height:1.5}
+  .badge.ok{background:#d1fae5;color:#065f46}.badge.warn{background:#fef3c7;color:#92400e}.badge.bad{background:#ffe4e6;color:#9f1239}
+  .badge.blue{background:#dbeafe;color:#1e40af}
+  html[data-theme="dark"] .badge{background:#2d3252;color:#c7d2fe}
+  html[data-theme="dark"] .badge.ok{background:#064e3b;color:#a7f3d0}
+  html[data-theme="dark"] .badge.warn{background:#78350f;color:#fde68a}
+  html[data-theme="dark"] .badge.bad{background:#7f1d1d;color:#fecdd3}
+  html[data-theme="dark"] .badge.blue{background:#1e3a8a;color:#bfdbfe}
+  .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word-break:break-all}
+  .hidden{display:none}
+  .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1e1b4b;color:#fff;padding:12px 20px;min-height:44px;border-radius:999px;font-size:15px;box-shadow:var(--shadow-lg);display:none;z-index:99;max-width:92vw;text-align:center}
+  .note{background:#fffbeb;border:1.5px solid #fcd34d;border-radius:12px;padding:12px 14px;font-size:14px;margin:10px 0;line-height:1.55}
+  .err{background:#fef2f2;border:1.5px solid #fca5a5;border-radius:12px;padding:12px 14px;font-size:14px;margin:10px 0;color:#991b1b;line-height:1.55}
+  .okbox{background:#ecfdf5;border:1.5px solid #6ee7b7;border-radius:12px;padding:12px 14px;font-size:14px;margin:10px 0;color:#065f46;line-height:1.55}
+  html[data-theme="dark"] .note{background:#451a03;border-color:#92400e;color:#fde68a}
+  html[data-theme="dark"] .err{background:#450a0a;border-color:#7f1d1d;color:#fecaca}
+  html[data-theme="dark"] .okbox{background:#064e3b;border-color:#059669;color:#a7f3d0}
+  .banner-preview{max-width:100%;border-radius:10px;border:1px solid var(--border);display:block}
+  .prod{border-top:1px solid var(--border);padding:12px 0}
+  .prod:first-child{border-top:0}
+  .variant{border:1px solid var(--border);border-radius:14px;padding:12px;margin:10px 0;background:var(--surface-2)}
+  .variant .flex{margin-top:8px}
+  .variant input[type="number"]{max-width:170px;text-align:right;font-weight:700}
+  .price-preview{font-size:14px;color:var(--muted)}
+  .price-preview b{color:var(--text)}
+  footer{max-width:860px;margin:0 auto;padding:0 20px 30px;text-align:center;color:var(--muted);font-size:13px}
+  /* Toggle switch (per produk) — besar & mudah ditekan di HP */
+  .switch{position:relative;display:inline-block;width:56px;height:32px;flex:0 0 auto}
+  .switch input{opacity:0;width:0;height:0;position:absolute}
+  .slider{position:absolute;inset:0;background:#cbd5e1;border-radius:999px;transition:.2s;cursor:pointer}
+  .slider::before{content:'';position:absolute;width:24px;height:24px;left:4px;top:4px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+  .switch input:checked + .slider{background:var(--green)}
+  .switch input:checked + .slider::before{transform:translateX(24px)}
+  .switch input:disabled + .slider{opacity:.5;cursor:wait}
+  @media(max-width:640px){
+    .logo{font-size:20px}
+    .who{display:none}
+    header{padding:14px 14px 16px}
+    .card{padding:16px 14px}
+  }
+  @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div><div class="logo">Blukutuk<span>³</span> Store</div><div class="sub">Panel Reseller</div></div>
+  <div class="head-right">
+    <span class="who hidden" id="whoBox"><b id="whoName"></b><br><span id="whoUser" class="mono"></span></span>
+    <button class="btn sm ghost hidden" id="logoutBtn" onclick="doLogout()" style="background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.3);color:#fff">🚪 Logout</button>
+    <button class="theme-btn" id="themeBtn" onclick="toggleTheme()" title="Ganti tema">🌙</button>
+  </div>
+</header>
+<main>
+
+  <!-- ============ LAYAR LOGIN ============ -->
+  <section id="loginView" class="active">
+    <div class="card">
+      <h2>🔐 Login Reseller</h2>
+      <p class="muted">Masuk dengan username + password yang dibuatkan owner. Akun dibuat manual oleh Anggara — tidak ada pendaftaran sendiri.</p>
+      <div id="loginErr" class="err hidden"></div>
+      <div id="loginInfo" class="note hidden"></div>
+      <label>Username</label>
+      <input id="loginUsername" type="text" placeholder="username reseller" autocomplete="username" autocapitalize="off" spellcheck="false">
+      <label>Password</label>
+      <input id="loginPassword" type="password" placeholder="password" autocomplete="current-password" onkeydown="if(event.key==='Enter') doLogin()">
+      <div class="flex" style="margin-top:16px">
+        <button class="btn" id="loginBtn" onclick="doLogin()">Masuk</button>
+      </div>
+      <p class="muted" style="margin-top:12px">Belum punya akun? Hubungi owner dulu — akun dibuatkan setelah disetujui. Token sesi tersimpan di browser ini (30 hari).</p>
+    </div>
+  </section>
+
+  <!-- ============ DASHBOARD ============ -->
+  <section id="dashView">
+    <div id="dashErr" class="err hidden"></div>
+
+    <!-- (3) Token bot Telegram -->
+    <div class="card">
+      <h2>🤖 Bot Telegram</h2>
+      <p class="muted">Tempel token dari BotFather. Bot reseller jalan di server Blukutuk — pembeli chat bot ini, bukan bot utama.</p>
+      <div id="botBox"><p class="muted">⏳ Memuat status bot…</p></div>
+    </div>
+
+    <!-- (4) Nama bot -->
+    <div class="card">
+      <h2>✏️ Nama Bot</h2>
+      <p class="muted">Nama yang tampil di menu &amp; pesan bot reseller. Bila memungkinkan, nama Telegram bot juga diubah (setMyName).</p>
+      <label>Nama bot (maks 100 karakter)</label>
+      <input id="botNameInput" type="text" maxlength="100" placeholder="Contoh: Toko Saya">
+      <div class="flex" style="margin-top:12px">
+        <button class="btn" id="botNameBtn" onclick="saveBotName()">💾 Simpan Nama</button>
+      </div>
+      <div id="botNameMsg" class="hidden" style="margin-top:10px"></div>
+    </div>
+
+    <!-- (5) Banner -->
+    <div class="card">
+      <h2>🖼️ Banner Bot</h2>
+      <p class="muted">Foto banner yang dikirim di setiap menu bot reseller. Kosongkan untuk memakai banner default Blukutuk.</p>
+      <label>URL gambar banner (http://, https://, atau data:image/)</label>
+      <input id="bannerInput" type="text" placeholder="https://…/banner.jpg — kosongkan = banner default" autocapitalize="off" spellcheck="false">
+      <div class="flex" style="margin-top:12px">
+        <button class="btn" id="bannerBtn" onclick="saveBanner()">💾 Simpan Banner</button>
+        <button class="btn ghost" onclick="previewBannerInput()">👁️ Preview</button>
+      </div>
+      <div id="bannerMsg" class="hidden" style="margin-top:10px"></div>
+      <div id="bannerPreviewWrap" style="margin-top:12px"></div>
+    </div>
+
+    <!-- (1)+(2) Produk & margin -->
+    <div class="card">
+      <div class="flex">
+        <h2 style="flex:1">🛍️ Produk &amp; Margin</h2>
+        <button class="btn sm ghost" onclick="loadProducts(true)">↻ Muat ulang</button>
+      </div>
+      <p class="muted">Aktifkan produk yang mau dijual di botmu. Margin = harga reseller − harga Blukutuk; harga jual di botmu = harga Blukutuk + margin.</p>
+      <p class="muted" id="prodCacheNote"></p>
+      <div id="productsBox"><p class="muted">⏳ Memuat produk…</p></div>
+    </div>
+  </section>
+</main>
+<footer>Panel Reseller Blukutuk³ Store — Ronde 69 · v1</footer>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ================================================================
+   PANEL RESELLER — self-contained, tanpa shared.js (pola ronde 73/78).
+   API dipanggil relatif (/api/...) dengan header x-reseller-token.
+   Token sesi: localStorage key 'blukutuk_reseller_token' (kontrak ronde 69).
+   Token sesi TIDAK PERNAH ditampilkan di layar.
+   ================================================================ */
+const API = '/api';
+const TOKEN_KEY = 'blukutuk_reseller_token';
+const WATCHDOG_MS = 35000; // ronde 71/72: watchdog ~35 detik
+let resellerToken = '';
+try{ resellerToken = localStorage.getItem(TOKEN_KEY) || ''; }catch(e){ resellerToken = ''; }
+
+/* ---------- tema ---------- */
+function applyTheme(t){ document.documentElement.setAttribute('data-theme',t); try{ localStorage.setItem('blukutuk_theme',t); }catch(e){} const b=document.getElementById('themeBtn'); if(b) b.textContent = t==='dark'?'☀️':'🌙'; }
+function toggleTheme(){ applyTheme(document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark'); }
+try{ applyTheme(localStorage.getItem('blukutuk_theme')||'light'); }catch(e){ applyTheme('light'); }
+
+/* ---------- util ---------- */
+function esc(s){ return String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function rupiah(n){ return 'Rp'+Number(n||0).toLocaleString('id-ID'); }
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.style.display='block'; setTimeout(()=>t.style.display='none',4000); }
+function $(id){ return document.getElementById(id); }
+function showEl(el){ if(el) el.classList.remove('hidden'); }
+function hideEl(el){ if(el) el.classList.add('hidden'); }
+function setMsg(el, kind, html){ // kind: 'err' | 'ok' | 'note'
+  if(!el) return;
+  el.className = kind==='err' ? 'err' : kind==='ok' ? 'okbox' : 'note';
+  el.innerHTML = html;
+  showEl(el);
+}
+function clearMsg(el){ if(!el) return; el.innerHTML=''; hideEl(el); }
+
+/* ---------- API ---------- */
+function headers(){
+  const h = {'Content-Type':'application/json'};
+  if(resellerToken) h['x-reseller-token'] = resellerToken;
+  return h;
+}
+async function api(path, opts){
+  opts = opts || {};
+  const res = await fetch(API+path, Object.assign({}, opts, { headers: Object.assign({}, headers(), opts.headers||{}) }));
+  const text = await res.text();
+  let data; try{ data = JSON.parse(text); }catch(e){ data = { error: text.slice(0,200) }; }
+  if(res.status===401) throw new Error('UNAUTHORIZED');
+  if(!res.ok) throw new Error((data && (data.error || data.message)) || ('HTTP '+res.status));
+  return data;
+}
+function saveToken(tok){
+  resellerToken = tok || '';
+  try{ localStorage.setItem(TOKEN_KEY, resellerToken); }catch(e){}
+}
+function clearToken(){
+  resellerToken = '';
+  try{ localStorage.removeItem(TOKEN_KEY); }catch(e){}
+}
+
+/* ---------- watchdog (ronde 72) ----------
+   Timer independen: bila box masih menampilkan placeholder loading saat
+   timer berbunyi, tampilkan error + tombol "Coba lagi" apa pun keadaan
+   fetch-nya. Batas jujur: bila timer WebView-nya sendiri beku total,
+   watchdog tidak bisa jalan. */
+const _wdTimers = {};
+function armWatchdog(key, stillLoading, onFire){
+  clearWatchdog(key);
+  _wdTimers[key] = setTimeout(()=>{ delete _wdTimers[key]; if(stillLoading()) onFire(); }, WATCHDOG_MS);
+}
+function clearWatchdog(key){ if(_wdTimers[key]){ clearTimeout(_wdTimers[key]); delete _wdTimers[key]; } }
+
+/* ---------- layar ---------- */
+function showLogin(infoMsg){
+  clearWatchdog('products'); clearWatchdog('bot');
+  $('loginView').classList.add('active');
+  $('dashView').classList.remove('active');
+  hideEl($('whoBox')); hideEl($('logoutBtn'));
+  clearMsg($('loginErr'));
+  if(infoMsg) setMsg($('loginInfo'), 'note', esc(infoMsg)); else clearMsg($('loginInfo'));
+}
+function showDash(){
+  $('loginView').classList.remove('active');
+  $('dashView').classList.add('active');
+  showEl($('whoBox')); showEl($('logoutBtn'));
+}
+
+/* ---------- login / logout ---------- */
+async function doLogin(){
+  const username = $('loginUsername').value.trim();
+  const password = $('loginPassword').value;
+  if(!username || !password){ setMsg($('loginErr'), 'err', 'Isi username dan password dulu.'); return; }
+  const btn = $('loginBtn');
+  btn.disabled = true; btn.textContent = '⏳ Masuk…';
+  clearMsg($('loginErr')); clearMsg($('loginInfo'));
+  try{
+    const r = await api('/reseller/login', { method:'POST', body: JSON.stringify({ username: username, password: password }) });
+    if(!r || !r.token) throw new Error('Server tidak mengembalikan token sesi.');
+    saveToken(r.token);
+    $('loginPassword').value = '';
+    toast('Login berhasil. Selamat datang, ' + (r.reseller && r.reseller.name ? r.reseller.name : username) + '!');
+    await enterDashboard();
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') setMsg($('loginErr'), 'err', 'Username atau password salah.');
+    else setMsg($('loginErr'), 'err', 'Gagal login: ' + esc(e.message || 'kesalahan tidak diketahui'));
+  }finally{
+    btn.disabled = false; btn.textContent = 'Masuk';
+  }
+}
+async function doLogout(){
+  try{ await api('/reseller/logout', { method:'POST' }); }catch(e){ /* sesi sudah mati di server — tetap logout lokal */ }
+  clearToken();
+  showLogin('Kamu sudah logout.');
+  toast('Logout berhasil.');
+}
+/* 401 di mana pun sesudah login -> kembali ke layar login (kontrak). */
+function backToLogin(msg){
+  clearToken();
+  showLogin(msg || 'Sesi reseller tidak valid. Silakan login ulang.');
+}
+
+/* ---------- masuk dashboard ---------- */
+async function enterDashboard(){
+  showDash();
+  try{
+    const me = await api('/reseller/me');
+    const r = me.reseller || {};
+    $('whoName').textContent = r.name || r.username || 'Reseller';
+    $('whoUser').textContent = r.username ? '@'+r.username : '';
+    // Prefill nama bot + banner dari /me bila ada (bot endpoint tetap
+    // sumber utama status bot; ini hanya isi awal supaya tidak kosong).
+    if(r.bot_name !== undefined && r.bot_name !== null) $('botNameInput').value = r.bot_name || '';
+    if(r.banner_url !== undefined && r.banner_url !== null) $('bannerInput').value = r.banner_url || '';
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    setMsg($('dashErr'), 'err', 'Gagal memuat profil: ' + esc(e.message || 'kesalahan tidak diketahui') + ' <button class="btn sm ghost" onclick="enterDashboard()">↻ Coba lagi</button>');
+  }
+  loadBotStatus();
+  loadProducts(false);
+}
+
+/* ---------- (3) token bot ---------- */
+function botBoxHtml(bot){
+  const has = !!bot.has_token;
+  const running = !!bot.running;
+  const uname = (bot.bot_username || '').replace(/^@/, '');
+  let html = '';
+  html += '<p class="muted">Status: '
+    + (has
+        ? (running ? '<span class="badge ok">● Bot jalan</span>' : '<span class="badge warn">● Bot berhenti / belum jalan</span>')
+        : '<span class="badge warn">Belum ada token</span>')
+    + (uname ? ' &nbsp; <span class="mono">@' + esc(uname) + '</span>' : '')
+    + '</p>';
+  if(uname) html += '<p class="muted">Link bot: <a href="https://t.me/' + esc(uname) + '" target="_blank" rel="noopener">t.me/' + esc(uname) + '</a></p>';
+  html += '<label>Token bot Telegram (dari BotFather — token TIDAK pernah ditampilkan lagi sesudah disimpan)</label>'
+    + '<input id="botTokenInput" type="password" placeholder="123456789:AAE…" autocomplete="off" autocapitalize="off" spellcheck="false">'
+    + '<div class="flex" style="margin-top:12px">'
+    + '<button class="btn" id="botTokenBtn" onclick="saveBotToken()">💾 Simpan Token</button>'
+    + (has ? '<button class="btn danger" id="botTokenDelBtn" onclick="deleteBotToken()">🗑️ Hapus Token</button>' : '')
+    + '</div>'
+    + '<div id="botTokenMsg" class="hidden" style="margin-top:10px"></div>';
+  return html;
+}
+async function loadBotStatus(){
+  const box = $('botBox');
+  let loading = true;
+  box.innerHTML = '<p class="muted">⏳ Memuat status bot…</p>';
+  armWatchdog('bot', ()=>loading, ()=>{
+    box.innerHTML = '<div class="err">⏰ Memuat status bot terlalu lama (lebih dari ' + Math.round(WATCHDOG_MS/1000) + ' detik). <button class="btn sm ghost" onclick="loadBotStatus()">↻ Coba lagi</button></div>';
+  });
+  try{
+    const bot = await api('/reseller/bot');
+    loading = false; clearWatchdog('bot');
+    box.innerHTML = botBoxHtml(bot);
+    renderBannerPreview(bot);
+  }catch(e){
+    loading = false; clearWatchdog('bot');
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    box.innerHTML = '<div class="err">Gagal memuat status bot: ' + esc(e.message || 'kesalahan tidak diketahui') + ' <button class="btn sm ghost" onclick="loadBotStatus()">↻ Coba lagi</button></div>';
+  }
+}
+async function saveBotToken(){
+  const input = $('botTokenInput');
+  const msg = $('botTokenMsg');
+  const token = (input.value || '').trim();
+  if(!token){ setMsg(msg, 'err', 'Tempel token bot dari BotFather dulu.'); return; }
+  const btn = $('botTokenBtn');
+  btn.disabled = true; btn.textContent = '⏳ Memeriksa token…';
+  clearMsg(msg);
+  try{
+    const r = await api('/reseller/bot', { method:'PUT', body: JSON.stringify({ bot_token: token }) });
+    input.value = '';
+    const uname = (r.bot_username || '').replace(/^@/, '');
+    let ok = 'Token disimpan.';
+    if(uname) ok += ' Bot: <b>@' + esc(uname) + '</b> — <a href="https://t.me/' + esc(uname) + '" target="_blank" rel="noopener">t.me/' + esc(uname) + '</a>';
+    ok += r.running ? ' Bot sudah jalan.' : ' Bot belum jalan — hubungi owner bila tetap tidak jalan.';
+    setMsg(msg, 'ok', ok);
+    toast('Token bot disimpan.');
+    await loadBotStatus(); // refresh status + link t.me
+  }catch(e){
+    // Pesan error server ditampilkan apa adanya (kontrak).
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    setMsg(msg, 'err', esc(e.message || 'Gagal menyimpan token.'));
+  }finally{
+    btn.disabled = false; btn.textContent = '💾 Simpan Token';
+  }
+}
+async function deleteBotToken(){
+  if(!confirm('Hapus token bot? Bot reseller akan berhenti dan pembeli tidak bisa chat bot ini lagi.')) return;
+  const msg = $('botTokenMsg');
+  const btn = $('botTokenDelBtn');
+  if(btn){ btn.disabled = true; btn.textContent = '⏳ Menghapus…'; }
+  clearMsg(msg);
+  try{
+    await api('/reseller/bot', { method:'PUT', body: JSON.stringify({ bot_token: '' }) });
+    setMsg(msg, 'ok', 'Token bot dihapus. Bot reseller berhenti.');
+    toast('Token bot dihapus.');
+    await loadBotStatus();
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    setMsg(msg, 'err', esc(e.message || 'Gagal menghapus token.'));
+    if(btn){ btn.disabled = false; btn.textContent = '🗑️ Hapus Token'; }
+  }
+}
+
+/* ---------- (4) nama bot ---------- */
+async function saveBotName(){
+  const name = $('botNameInput').value.trim();
+  const msg = $('botNameMsg');
+  const btn = $('botNameBtn');
+  btn.disabled = true; btn.textContent = '⏳ Menyimpan…';
+  clearMsg(msg);
+  try{
+    const r = await api('/reseller/bot-name', { method:'PUT', body: JSON.stringify({ bot_name: name }) });
+    let ok = 'Nama bot disimpan: <b>' + esc(r.bot_name || '(kosong)') + '</b>.';
+    if(r.telegram_name_set === true) ok += ' Nama Telegram bot juga berhasil diubah (setMyName).';
+    else if(r.telegram_name_set === false) ok += ' Nama Telegram (setMyName) tidak berhasil diubah — nama tetap dipakai di menu &amp; pesan bot.';
+    setMsg(msg, 'ok', ok);
+    toast('Nama bot disimpan.');
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    setMsg(msg, 'err', esc(e.message || 'Gagal menyimpan nama bot.'));
+  }finally{
+    btn.disabled = false; btn.textContent = '💾 Simpan Nama';
+  }
+}
+
+/* ---------- (5) banner ---------- */
+function renderBannerPreview(bot){
+  const wrap = $('bannerPreviewWrap');
+  const custom = (($('bannerInput').value || '').trim());
+  const effective = custom || (bot && bot.effective_banner_url) || '';
+  const isFallback = !custom && !!effective;
+  if(!effective){
+    wrap.innerHTML = '<p class="muted">Belum ada banner — bot memakai teks menu tanpa foto.</p>';
+    return;
+  }
+  wrap.innerHTML = '<p class="muted">' + (isFallback ? '🖼️ Banner efektif (memakai banner default Blukutuk):' : '🖼️ Preview banner:') + '</p>'
+    + '<img class="banner-preview" src="' + esc(effective) + '" alt="Preview banner" onerror="this.outerHTML=\'<div class=\\\'err\\\'>Gambar banner gagal dimuat dari URL ini. Periksa URL-nya.</div>\'">'
+    + (isFallback ? '<p class="muted">Isi URL banner sendiri di atas untuk mengganti banner default.</p>' : '');
+}
+function previewBannerInput(){
+  // Preview live dari isi input (tanpa menyimpan).
+  renderBannerPreview(null);
+}
+async function saveBanner(){
+  const url = $('bannerInput').value.trim();
+  const msg = $('bannerMsg');
+  const btn = $('bannerBtn');
+  btn.disabled = true; btn.textContent = '⏳ Menyimpan…';
+  clearMsg(msg);
+  try{
+    const r = await api('/reseller/banner', { method:'PUT', body: JSON.stringify({ banner_url: url }) });
+    if(!url) setMsg(msg, 'ok', 'Banner dikosongkan — bot memakai banner default Blukutuk.');
+    else setMsg(msg, 'ok', 'Banner disimpan.');
+    toast('Banner disimpan.');
+    renderBannerPreview(r);
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    setMsg(msg, 'err', esc(e.message || 'Gagal menyimpan banner.'));
+  }finally{
+    btn.disabled = false; btn.textContent = '💾 Simpan Banner';
+  }
+}
+
+/* ---------- (1)+(2) produk & margin ---------- */
+function variantHtml(p, v){
+  const margin = Number(v.margin_rp || 0);
+  const resellerPrice = Number(v.reseller_price !== undefined && v.reseller_price !== null ? v.reseller_price : (Number(v.price||0) + margin));
+  return '<div class="variant" id="var-' + v.id + '">'
+    + '<div class="flex"><b>' + esc(v.name) + '</b><span class="badge blue">' + rupiah(v.price) + '</span></div>'
+    + '<div class="row" style="align-items:end">'
+    + '<div><label>Margin (Rp)</label><input type="number" id="margin-' + v.id + '" min="0" step="1" value="' + margin + '" oninput="marginPreview(' + v.id + ',' + Number(v.price||0) + ')"></div>'
+    + '<div><label>Harga reseller</label><div class="price-preview" id="marginPreview-' + v.id + '">Harga Blukutuk ' + rupiah(v.price) + ' + margin ' + rupiah(margin) + ' = <b>' + rupiah(resellerPrice) + '</b></div></div>'
+    + '</div>'
+    + '<div class="flex"><button class="btn sm" id="marginBtn-' + v.id + '" onclick="saveMargin(' + v.id + ',' + Number(v.price||0) + ')">💾 Simpan Margin</button><span class="muted" id="marginMsg-' + v.id + '"></span></div>'
+    + '</div>';
+}
+function marginPreview(vid, basePrice){
+  const input = $('margin-' + vid);
+  const prev = $('marginPreview-' + vid);
+  if(!input || !prev) return;
+  const m = Math.max(0, Math.floor(Number(input.value) || 0));
+  prev.innerHTML = 'Harga Blukutuk ' + rupiah(basePrice) + ' + margin ' + rupiah(m) + ' = <b>' + rupiah(basePrice + m) + '</b>';
+}
+async function saveMargin(vid, basePrice){
+  const input = $('margin-' + vid);
+  const btn = $('marginBtn-' + vid);
+  const msg = $('marginMsg-' + vid);
+  const m = Math.floor(Number(input.value));
+  if(isNaN(m) || m < 0){ if(msg) msg.textContent = 'Margin harus angka 0 ke atas.'; return; }
+  btn.disabled = true; btn.textContent = '⏳ Menyimpan…';
+  if(msg) msg.textContent = '';
+  try{
+    const r = await api('/reseller/variants/' + vid + '/margin', { method:'PUT', body: JSON.stringify({ margin_rp: m }) });
+    const rp = Number(r.reseller_price !== undefined && r.reseller_price !== null ? r.reseller_price : (basePrice + m));
+    marginPreview(vid, basePrice);
+    if(msg) msg.textContent = 'Tersimpan — harga reseller ' + rupiah(rp) + '.';
+    toast('Margin disimpan: ' + rupiah(rp));
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    if(msg) msg.textContent = 'Gagal: ' + (e.message || 'kesalahan tidak diketahui');
+  }finally{
+    btn.disabled = false; btn.textContent = '💾 Simpan Margin';
+  }
+}
+function productsHtml(products){
+  if(!products || !products.length) return '<p class="muted">Belum ada produk Blukutuk yang aktif. Hubungi owner.</p>';
+  return products.map(function(p){
+    const variants = (p.variants || []).map(function(v){ return variantHtml(p, v); }).join('');
+    return '<div class="prod" id="prod-' + p.id + '">'
+      + '<div class="flex">'
+      + '<label class="switch" title="Tampilkan produk ini di bot reseller"><input type="checkbox" id="prodToggle-' + p.id + '" ' + (p.enabled ? 'checked' : '') + ' onchange="toggleProduct(' + p.id + ', this.checked)"><span class="slider"></span></label>'
+      + '<div style="flex:1;min-width:0"><b>' + esc(p.name) + '</b><br><span class="muted" style="font-size:13px">Grup katalog: ' + esc(p.app || '-') + '</span></div>'
+      + '<span class="badge ' + (p.enabled ? 'ok' : 'warn') + '" id="prodBadge-' + p.id + '">' + (p.enabled ? 'Aktif di botmu' : 'Nonaktif') + '</span>'
+      + '</div>'
+      + '<div id="prodVariants-' + p.id + '">' + (variants || '<p class="muted">Tidak ada varian aktif.</p>') + '</div>'
+      + '</div>';
+  }).join('');
+}
+async function toggleProduct(pid, on){
+  const toggle = $('prodToggle-' + pid);
+  const badge = $('prodBadge-' + pid);
+  if(toggle) toggle.disabled = true;
+  try{
+    const r = await api('/reseller/products/' + pid, { method:'PUT', body: JSON.stringify({ enabled: on ? 1 : 0 }) });
+    const enabled = !!r.enabled;
+    if(toggle) toggle.checked = enabled;
+    if(badge){ badge.textContent = enabled ? 'Aktif di botmu' : 'Nonaktif'; badge.className = 'badge ' + (enabled ? 'ok' : 'warn'); }
+    toast(enabled ? 'Produk diaktifkan di botmu.' : 'Produk dinonaktifkan di botmu.');
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    if(toggle) toggle.checked = !on; // kembalikan posisi toggle
+    toast('Gagal mengubah produk: ' + (e.message || 'kesalahan tidak diketahui'));
+  }finally{
+    if(toggle) toggle.disabled = false;
+  }
+}
+async function loadProducts(force){
+  const box = $('productsBox');
+  let loading = true;
+  box.innerHTML = '<p class="muted">⏳ Memuat produk…</p>';
+  setCacheNote('');
+  armWatchdog('products', ()=>loading, ()=>{
+    box.innerHTML = '<div class="err">⏰ Memuat produk terlalu lama (lebih dari ' + Math.round(WATCHDOG_MS/1000) + ' detik). Periksa koneksi, lalu tekan Coba lagi. <button class="btn sm ghost" onclick="loadProducts(true)">↻ Coba lagi</button></div>';
+  });
+  try{
+    const r = await api('/reseller/products');
+    loading = false; clearWatchdog('products');
+    box.innerHTML = productsHtml(r.products || []);
+    setCacheNote('📦 ' + (r.products || []).length + ' produk dimuat.');
+  }catch(e){
+    loading = false; clearWatchdog('products');
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    box.innerHTML = '<div class="err">Gagal memuat produk: ' + esc(e.message || 'kesalahan tidak diketahui') + ' <button class="btn sm ghost" onclick="loadProducts(true)">↻ Coba lagi</button></div>';
+  }
+}
+function setCacheNote(t){ const el = $('prodCacheNote'); if(el) el.textContent = t || ''; }
+
+/* ---------- boot ---------- */
+(async function boot(){
+  if(!resellerToken){ showLogin(); return; }
+  // Token ada -> validasi ke /me; 401 -> login (pesan jelas), gagal lain
+  // -> tetap tampilkan login dengan catatan (jangan blank).
+  try{
+    const me = await api('/reseller/me');
+    const r = me.reseller || {};
+    showDash();
+    $('whoName').textContent = r.name || r.username || 'Reseller';
+    $('whoUser').textContent = r.username ? '@'+r.username : '';
+    if(r.bot_name !== undefined && r.bot_name !== null) $('botNameInput').value = r.bot_name || '';
+    if(r.banner_url !== undefined && r.banner_url !== null) $('bannerInput').value = r.banner_url || '';
+    loadBotStatus();
+    loadProducts(false);
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') backToLogin('Sesi sudah berakhir. Silakan login ulang.');
+    else showLogin('Tidak bisa menghubungi server (' + (e.message || 'kesalahan tidak diketahui') + '). Periksa koneksi lalu login lagi.');
+  }
+})();
+</script>
+</body>
+</html>
