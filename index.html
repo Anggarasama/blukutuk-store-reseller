@@ -190,6 +190,21 @@
       <div id="helpDefault" class="note" style="white-space:pre-wrap"></div>
     </div>
 
+    <!-- (7) URL SS Login kustom — ronde 84 -->
+    <div class="card">
+      <h2>🔗 URL SS Login</h2>
+      <p class="muted">Link web tempat buyer mengunggah screenshot login sebagai bukti garansi. Pilih salah satu — pilihan tidak boleh kosong:</p>
+      <label style="display:block;margin:8px 0"><input type="radio" name="ssMode" value="default" checked onchange="updateSsLoginMode()"> Pakai URL Blukutuk (default)<br><span class="muted" id="ssDefaultUrl"></span></label>
+      <label style="display:block;margin:8px 0"><input type="radio" name="ssMode" value="custom" onchange="updateSsLoginMode()"> Pakai URL custom (web SS Login kamu sendiri)</label>
+      <label>URL custom (harus http:// atau https://&hellip;)</label>
+      <input id="ssUrlInput" type="url" placeholder="Contoh: https://ss-login-tokomu.vercel.app" autocomplete="off" disabled>
+      <div class="flex" style="margin-top:12px">
+        <button class="btn" id="ssUrlBtn" onclick="saveSsLoginUrl()">💾 Simpan URL SS Login</button>
+      </div>
+      <div id="ssUrlMsg" class="hidden" style="margin-top:10px"></div>
+      <p class="muted" style="margin-top:12px">🔗 URL aktif saat ini: <span id="ssEffectiveUrl" class="mono"></span></p>
+    </div>
+
     <!-- (1)+(2) Produk & margin -->
     <div class="card">
       <div class="flex">
@@ -202,7 +217,7 @@
     </div>
   </section>
 </main>
-<footer>Panel Reseller Blukutuk³ Store — Ronde 81 · v1</footer>
+<footer>Panel Reseller Blukutuk³ Store — Ronde 84 · v1</footer>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -342,6 +357,7 @@ async function enterDashboard(){
   loadBotStatus();
   loadProducts(false);
   loadHelpText();
+  loadSsLoginUrl();
 }
 
 /* ---------- (3) token bot ---------- */
@@ -572,6 +588,57 @@ async function resetHelpText(){
   await saveHelpText();
 }
 
+/* ---------- (7) URL SS Login kustom — ronde 84 ---------- */
+// Radio (satu `name`) menjamin satu SELALU terpilih — tidak ada keadaan
+// "tidak milih". Server menegakkan lagi (mode buruk / custom tanpa URL
+// valid -> 400). Mode default menyimpan mode saja; URL custom lama tetap
+// tersimpan supaya kembali ke custom tidak kehilangan URL.
+var ssLoginDefaultUrl = '';
+function ssModeChecked(){ var r = document.querySelector('input[name="ssMode"]:checked'); return r ? r.value : 'default'; }
+function updateSsLoginMode(){
+  var custom = ssModeChecked() === 'custom';
+  $('ssUrlInput').disabled = !custom;
+  if(custom) $('ssUrlInput').focus();
+}
+async function loadSsLoginUrl(){
+  try{
+    const r = await api('/reseller/ss-login-url');
+    ssLoginDefaultUrl = r.default_url || '';
+    $('ssDefaultUrl').textContent = ssLoginDefaultUrl;
+    if(r.url) $('ssUrlInput').value = r.url;
+    setSsLoginRadio(r.mode === 'custom' ? 'custom' : 'default');
+    $('ssEffectiveUrl').textContent = r.effective_url || ssLoginDefaultUrl;
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    $('ssUrlMsg').className = 'err'; $('ssUrlMsg').textContent = 'Gagal memuat URL SS Login: ' + (e.message || 'kesalahan tidak diketahui');
+  }
+}
+function setSsLoginRadio(mode){
+  var radios = document.querySelectorAll('input[name="ssMode"]');
+  radios.forEach(function(r){ r.checked = (r.value === mode); });
+  updateSsLoginMode();
+}
+async function saveSsLoginUrl(){
+  const btn = $('ssUrlBtn'); const msg = $('ssUrlMsg');
+  const mode = ssModeChecked();
+  const url = ($('ssUrlInput').value || '').trim();
+  btn.disabled = true; btn.textContent = '⏳ Menyimpan…';
+  msg.className = 'hidden'; msg.textContent = '';
+  try{
+    const r = await api('/reseller/ss-login-url', { method:'PUT', body: JSON.stringify({ mode: mode, url: url }) });
+    if(r.url) $('ssUrlInput').value = r.url;
+    setSsLoginRadio(r.mode === 'custom' ? 'custom' : 'default');
+    $('ssEffectiveUrl').textContent = r.effective_url || '';
+    msg.className = 'note'; msg.textContent = r.mode === 'custom' ? 'Tersimpan — botmu sekarang memakai URL SS Login custom.' : 'Tersimpan — kembali memakai URL SS Login Blukutuk.';
+    toast('URL SS Login disimpan.');
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    msg.className = 'err'; msg.textContent = 'Gagal: ' + (e.message || 'kesalahan tidak diketahui');
+  }finally{
+    btn.disabled = false; btn.textContent = '💾 Simpan URL SS Login';
+  }
+}
+
 /* ---------- (1)+(2) produk & margin — ronde 81: dikelompokkan per grup katalog ---------- */
 // groupProductsForDisplay PURE (tanpa DOM) supaya bisa diuji harness:
 // groups = [{key,label,sort_order,count}] dari server, urut sort_order
@@ -674,6 +741,7 @@ function setCacheNote(t){ const el = $('prodCacheNote'); if(el) el.textContent =
     loadBotStatus();
     loadProducts(false);
     loadHelpText();
+  loadSsLoginUrl();
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') backToLogin('Sesi sudah berakhir. Silakan login ulang.');
     else showLogin('Tidak bisa menghubungi server (' + (e.message || 'kesalahan tidak diketahui') + '). Periksa koneksi lalu login lagi.');
