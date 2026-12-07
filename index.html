@@ -173,6 +173,23 @@
       <div id="bannerPreviewWrap" style="margin-top:12px"></div>
     </div>
 
+    <!-- (6) Menu Bantuan — ronde 81 -->
+    <div class="card">
+      <h2>❓ Menu Bantuan</h2>
+      <p class="muted">Teks yang tampil di menu Bantuan bot Telegram kamu. Kosongkan untuk memakai teks default Blukutuk (di bawah). Tulis dengan format Markdown Telegram — contoh: *tebal* untuk tebal. Bila formatnya rusak, bot menampilkan teks biasa.</p>
+      <label>Teks Bantuan (maks 3000 karakter)</label>
+      <textarea id="helpTextInput" rows="8" maxlength="3000" placeholder="Contoh: Halo Kak! Ada kendala? Hubungi admin kami di @username …" oninput="updateHelpPreview()"></textarea>
+      <div class="flex" style="margin-top:12px">
+        <button class="btn" id="helpBtn" onclick="saveHelpText()">💾 Simpan Teks Bantuan</button>
+        <button class="btn ghost" onclick="resetHelpText()">↩️ Kembalikan ke Default</button>
+      </div>
+      <div id="helpMsg" class="hidden" style="margin-top:10px"></div>
+      <p class="muted" style="margin-top:12px">👁️ Preview (seperti yang dilihat buyer di bot):</p>
+      <div id="helpPreview" class="note" style="white-space:pre-wrap"></div>
+      <p class="muted" style="margin-top:8px">Teks default Blukutuk (dipakai bila kolom di atas kosong):</p>
+      <div id="helpDefault" class="note" style="white-space:pre-wrap"></div>
+    </div>
+
     <!-- (1)+(2) Produk & margin -->
     <div class="card">
       <div class="flex">
@@ -185,7 +202,7 @@
     </div>
   </section>
 </main>
-<footer>Panel Reseller Blukutuk³ Store — Ronde 69 · v1</footer>
+<footer>Panel Reseller Blukutuk³ Store — Ronde 81 · v1</footer>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -324,6 +341,7 @@ async function enterDashboard(){
   }
   loadBotStatus();
   loadProducts(false);
+  loadHelpText();
 }
 
 /* ---------- (3) token bot ---------- */
@@ -511,18 +529,92 @@ async function saveMargin(vid, basePrice){
     btn.disabled = false; btn.textContent = '💾 Simpan Margin';
   }
 }
-function productsHtml(products){
+/* ---------- (6) teks menu Bantuan — ronde 81 ---------- */
+var helpDefaultText = '';
+async function loadHelpText(){
+  try{
+    const r = await api('/reseller/help');
+    helpDefaultText = r.default_text || '';
+    $('helpDefault').textContent = helpDefaultText;
+    // Isi kolom hanya bila kosong (jangan menimpa teks yang sedang diketik).
+    if(($('helpTextInput').value || '') === '') $('helpTextInput').value = r.help_text || '';
+    updateHelpPreview();
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    $('helpMsg').className = 'err'; $('helpMsg').textContent = 'Gagal memuat teks Bantuan: ' + (e.message || 'kesalahan tidak diketahui');
+  }
+}
+function updateHelpPreview(){
+  const t = ($('helpTextInput').value || '').trim();
+  const name = ($('botNameInput').value || '').trim() || 'Bot';
+  $('helpPreview').textContent = '❓ Bantuan ' + name + '\n\n' + (t || helpDefaultText);
+}
+async function saveHelpText(){
+  const btn = $('helpBtn'); const msg = $('helpMsg');
+  const text = ($('helpTextInput').value || '').trim();
+  btn.disabled = true; btn.textContent = '⏳ Menyimpan…';
+  msg.className = 'hidden'; msg.textContent = '';
+  try{
+    const r = await api('/reseller/help', { method:'PUT', body: JSON.stringify({ help_text: text }) });
+    $('helpTextInput').value = r.help_text || '';
+    updateHelpPreview();
+    msg.className = 'note'; msg.textContent = r.is_default ? 'Tersimpan — kembali memakai teks default Blukutuk.' : 'Teks Bantuan tersimpan.';
+    toast('Teks Bantuan disimpan.');
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    msg.className = 'err'; msg.textContent = 'Gagal: ' + (e.message || 'kesalahan tidak diketahui');
+  }finally{
+    btn.disabled = false; btn.textContent = '💾 Simpan Teks Bantuan';
+  }
+}
+async function resetHelpText(){
+  $('helpTextInput').value = '';
+  await saveHelpText();
+}
+
+/* ---------- (1)+(2) produk & margin — ronde 81: dikelompokkan per grup katalog ---------- */
+// groupProductsForDisplay PURE (tanpa DOM) supaya bisa diuji harness:
+// groups = [{key,label,sort_order,count}] dari server, urut sort_order
+// (grup baru yang owner tambah otomatis muncul — TIDAK hardcode di sini).
+// Produk tanpa grup (group_key ''/tidak dikenal) masuk seksi "Lainnya"
+// supaya produk TIDAK PERNAH disembunyikan. Server lama (tanpa groups)
+// -> satu seksi "Semua Produk" (daftar datar seperti dulu).
+var GROUP_ICONS = { premium:'🛍️', sosmed:'📈', panel:'🖥️', topup:'🎮' };
+function groupProductsForDisplay(products, groups){
+  products = products || [];
+  if(!groups || !groups.length) return [{ key:'', label:'Semua Produk', products: products }];
+  var byKey = {};
+  groups.forEach(function(g){ byKey[g.key] = []; });
+  var ungrouped = [];
+  products.forEach(function(p){
+    var k = p.group_key || '';
+    if(k && Object.prototype.hasOwnProperty.call(byKey, k)) byKey[k].push(p);
+    else ungrouped.push(p);
+  });
+  var sections = groups.map(function(g){ return { key:g.key, label:g.label, products: byKey[g.key] }; });
+  if(ungrouped.length) sections.push({ key:'', label:'Lainnya', products: ungrouped });
+  return sections;
+}
+function productHtml(p){
+  const variants = (p.variants || []).map(function(v){ return variantHtml(p, v); }).join('');
+  return '<div class="prod" id="prod-' + p.id + '">'
+    + '<div class="flex">'
+    + '<label class="switch" title="Tampilkan produk ini di bot reseller"><input type="checkbox" id="prodToggle-' + p.id + '" ' + (p.enabled ? 'checked' : '') + ' onchange="toggleProduct(' + p.id + ', this.checked)"><span class="slider"></span></label>'
+    + '<div style="flex:1;min-width:0"><b>' + esc(p.name) + '</b><br><span class="muted" style="font-size:13px">Grup katalog: ' + esc(p.app || '-') + '</span></div>'
+    + '<span class="badge ' + (p.enabled ? 'ok' : 'warn') + '" id="prodBadge-' + p.id + '">' + (p.enabled ? 'Aktif di botmu' : 'Nonaktif') + '</span>'
+    + '</div>'
+    + '<div id="prodVariants-' + p.id + '">' + (variants || '<p class="muted">Tidak ada varian aktif.</p>') + '</div>'
+    + '</div>';
+}
+function productsHtml(products, groups){
   if(!products || !products.length) return '<p class="muted">Belum ada produk Blukutuk yang aktif. Hubungi owner.</p>';
-  return products.map(function(p){
-    const variants = (p.variants || []).map(function(v){ return variantHtml(p, v); }).join('');
-    return '<div class="prod" id="prod-' + p.id + '">'
-      + '<div class="flex">'
-      + '<label class="switch" title="Tampilkan produk ini di bot reseller"><input type="checkbox" id="prodToggle-' + p.id + '" ' + (p.enabled ? 'checked' : '') + ' onchange="toggleProduct(' + p.id + ', this.checked)"><span class="slider"></span></label>'
-      + '<div style="flex:1;min-width:0"><b>' + esc(p.name) + '</b><br><span class="muted" style="font-size:13px">Grup katalog: ' + esc(p.app || '-') + '</span></div>'
-      + '<span class="badge ' + (p.enabled ? 'ok' : 'warn') + '" id="prodBadge-' + p.id + '">' + (p.enabled ? 'Aktif di botmu' : 'Nonaktif') + '</span>'
-      + '</div>'
-      + '<div id="prodVariants-' + p.id + '">' + (variants || '<p class="muted">Tidak ada varian aktif.</p>') + '</div>'
-      + '</div>';
+  var sections = groupProductsForDisplay(products, groups);
+  return sections.map(function(s){
+    if(!s.products.length) return '';
+    var icon = s.key ? (GROUP_ICONS[s.key] || '📦') : '📦';
+    var head = s.label === 'Semua Produk' ? '' :
+      '<h3>' + icon + ' ' + esc(s.label) + ' <span class="badge">' + s.products.length + ' produk</span></h3>';
+    return head + s.products.map(productHtml).join('');
   }).join('');
 }
 async function toggleProduct(pid, on){
@@ -554,8 +646,10 @@ async function loadProducts(force){
   try{
     const r = await api('/reseller/products');
     loading = false; clearWatchdog('products');
-    box.innerHTML = productsHtml(r.products || []);
-    setCacheNote('📦 ' + (r.products || []).length + ' produk dimuat.');
+    box.innerHTML = productsHtml(r.products || [], r.groups || []);
+    var note = '📦 ' + (r.products || []).length + ' produk dimuat.';
+    if(r.groups && r.groups.length) note += ' ' + r.groups.length + ' grup katalog.';
+    setCacheNote(note);
   }catch(e){
     loading = false; clearWatchdog('products');
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
@@ -579,6 +673,7 @@ function setCacheNote(t){ const el = $('prodCacheNote'); if(el) el.textContent =
     if(r.banner_url !== undefined && r.banner_url !== null) $('bannerInput').value = r.banner_url || '';
     loadBotStatus();
     loadProducts(false);
+    loadHelpText();
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') backToLogin('Sesi sudah berakhir. Silakan login ulang.');
     else showLogin('Tidak bisa menghubungi server (' + (e.message || 'kesalahan tidak diketahui') + '). Periksa koneksi lalu login lagi.');
