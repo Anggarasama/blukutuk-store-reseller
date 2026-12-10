@@ -34,6 +34,15 @@
   .theme-btn:hover{background:rgba(255,255,255,.26)}
 
   main{max-width:860px;margin:0 auto;padding:12px 14px 64px}
+  /* Navigasi tab (ronde 117) — pola panel admin: pill horizontal yang
+     bisa di-scroll, sticky di atas. Satu tab = satu menu; konten tab
+     adalah <section class="rtab"> di dalam #dashView. */
+  nav#resTabs{display:flex;gap:8px;padding:10px 0 4px;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--border);scrollbar-width:none}
+  nav#resTabs::-webkit-scrollbar{display:none}
+  nav#resTabs button{flex:0 0 auto;border:1px solid var(--border);background:var(--surface);min-height:44px;padding:10px 16px;border-radius:999px;cursor:pointer;font-size:15px;font-weight:600;color:var(--text);box-shadow:0 2px 8px rgba(30,27,75,.06);white-space:nowrap}
+  nav#resTabs button.active{background:linear-gradient(120deg,var(--indigo),var(--violet));color:#fff;border-color:transparent;box-shadow:0 4px 14px rgba(79,70,229,.4)}
+  .rtab{display:none}
+  .rtab.active{display:block;animation:fadeIn .25s ease}
   section{display:none}
   section.active{display:block;animation:fadeIn .25s ease}
   @keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
@@ -140,13 +149,28 @@
   <section id="dashView">
     <div id="dashErr" class="err hidden"></div>
 
+    <!-- Navigasi tab (ronde 117) — pola panel admin: satu tab = satu menu -->
+    <nav id="resTabs">
+      <button data-rtab="bot" class="active" onclick="showRtab('bot')">🤖 Bot</button>
+      <button data-rtab="tampilan" onclick="showRtab('tampilan')">🎨 Tampilan</button>
+      <button data-rtab="produk" onclick="showRtab('produk')">🛍️ Produk</button>
+      <button data-rtab="dompet" onclick="showRtab('dompet')">💰 Dompet</button>
+      <button data-rtab="bantuan" onclick="showRtab('bantuan')">❓ Bantuan</button>
+      <button data-rtab="sslogin" onclick="showRtab('sslogin')">🔗 SS Login</button>
+    </nav>
+
+    <!-- ============ TAB 🤖 BOT ============ -->
+    <section id="rtab-bot" class="rtab active">
     <!-- (3) Token bot Telegram -->
     <div class="card">
       <h2>🤖 Bot Telegram</h2>
       <p class="muted">Tempel token dari BotFather. Bot reseller jalan di server Blukutuk — pembeli chat bot ini, bukan bot utama.</p>
       <div id="botBox"><p class="muted">⏳ Memuat status bot…</p></div>
     </div>
+    </section>
 
+    <!-- ============ TAB 🎨 TAMPILAN ============ -->
+    <section id="rtab-tampilan" class="rtab">
     <!-- (4) Nama bot -->
     <div class="card">
       <h2>✏️ Nama Bot</h2>
@@ -159,20 +183,89 @@
       <div id="botNameMsg" class="hidden" style="margin-top:10px"></div>
     </div>
 
-    <!-- (5) Banner -->
+    <!-- (5) Banner — ronde 117: upload gambar, bukan URL -->
     <div class="card">
       <h2>🖼️ Banner Bot</h2>
-      <p class="muted">Foto banner yang dikirim di setiap menu bot reseller. Kosongkan untuk memakai banner default Blukutuk.</p>
-      <label>URL gambar banner (http://, https://, atau data:image/)</label>
-      <input id="bannerInput" type="text" placeholder="https://…/banner.jpg — kosongkan = banner default" autocapitalize="off" spellcheck="false">
+      <p class="muted">Foto banner yang dikirim di setiap menu bot reseller. Upload gambar (PNG/JPG/WebP/GIF, maks 5 MB). Hapus banner untuk memakai banner default Blukutuk.</p>
+      <label>Pilih gambar banner (maks 5 MB)</label>
+      <input id="bannerFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" onchange="previewBannerFile()">
       <div class="flex" style="margin-top:12px">
-        <button class="btn" id="bannerBtn" onclick="saveBanner()">💾 Simpan Banner</button>
-        <button class="btn ghost" onclick="previewBannerInput()">👁️ Preview</button>
+        <button class="btn" id="bannerUploadBtn" onclick="uploadBannerFile()">📤 Upload Gambar</button>
+        <button class="btn ghost" id="bannerClearBtn" onclick="clearBanner()">🗑️ Hapus Banner</button>
       </div>
       <div id="bannerMsg" class="hidden" style="margin-top:10px"></div>
       <div id="bannerPreviewWrap" style="margin-top:12px"></div>
     </div>
+    </section>
 
+    <!-- ============ TAB 🛍️ PRODUK ============ -->
+    <!-- ============ TAB 🛍️ PRODUK ============ -->
+    <section id="rtab-produk" class="rtab">
+    <!-- (1)+(2) Produk & margin -->
+    <div class="card">
+      <div class="flex">
+        <h2 style="flex:1">🛍️ Produk &amp; Margin</h2>
+        <button class="btn sm ghost" onclick="loadProducts(true)">↻ Muat ulang</button>
+      </div>
+      <p class="muted">Aktifkan produk yang mau dijual di botmu. Margin = harga reseller − harga Blukutuk; harga jual di botmu = harga Blukutuk + margin.</p>
+      <p class="muted" id="prodCacheNote"></p>
+      <div id="productsBox"><p class="muted">⏳ Memuat produk…</p></div>
+    </div>
+    </section>
+
+    <!-- ============ TAB 💰 DOMPET ============ -->
+    <section id="rtab-dompet" class="rtab">
+    <!-- (8) Dompet margin + penarikan (Narik) — ronde 117 -->
+    <div class="card">
+      <div class="flex">
+        <h2 style="flex:1">💰 Dompet Margin</h2>
+        <button class="btn sm ghost" onclick="loadWallet(true)">↻ Muat ulang</button>
+      </div>
+      <p class="muted">Margin tiap order yang masuk lewat botmu terkumpul di sini. Penarikan diproses <b>maks 24 jam</b> — transfer manual oleh owner.</p>
+      <div class="flex" style="gap:12px;flex-wrap:wrap">
+        <div class="note" style="flex:1;min-width:140px"><div class="muted">Saldo bisa ditarik</div><div id="walletBalance" style="font-size:22px;font-weight:800">—</div></div>
+        <div class="note" style="flex:1;min-width:140px"><div class="muted">Total margin (order aktif)</div><div id="walletTotalMargin" style="font-size:22px;font-weight:800">—</div></div>
+        <div class="note" style="flex:1;min-width:140px"><div class="muted">Order lewat botmu</div><div id="walletOrders" style="font-size:22px;font-weight:800">—</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>💸 Narik (Penarikan)</h2>
+      <p class="muted">⏰ <b>Diproses maks 24 jam.</b> Transfer manual oleh owner ke rekening/e-wallet di bawah ini — bukan otomatis. Minimal penarikan <b>Rp10.000</b>. Begitu permintaan dikirim, saldonya langsung dipotong (supaya dana yang sama tidak bisa ditarik dua kali); bila dibatalkan sebelum dibayar, saldo dikembalikan.</p>
+      <label>Jumlah penarikan (Rp)</label>
+      <input id="wdAmount" type="number" min="10000" step="1000" placeholder="Contoh: 50000" inputmode="numeric">
+      <label>E-wallet / Bank</label>
+      <select id="wdMethod" onchange="updateWdMethod()">
+        <option value="">— Pilih —</option>
+        <option>DANA</option><option>GoPay</option><option>OVO</option><option>ShopeePay</option>
+        <option>BCA</option><option>BRI</option><option>BNI</option><option>Mandiri</option><option>SeaBank</option>
+        <option value="Lainnya">Lainnya…</option>
+      </select>
+      <div id="wdMethodCustomWrap" class="hidden" style="margin-top:8px">
+        <label>Sebutkan e-wallet / bank-nya</label>
+        <input id="wdMethodCustom" maxlength="50" placeholder="Contoh: CIMB Niaga" autocomplete="off">
+      </div>
+      <label>Nomor rekening</label>
+      <input id="wdAccountNumber" placeholder="Contoh: 081234567890" autocomplete="off" inputmode="numeric">
+      <label>Nama pemilik</label>
+      <input id="wdAccountName" maxlength="100" placeholder="Nama pemilik rekening / e-wallet" autocomplete="off">
+      <div class="flex" style="margin-top:12px">
+        <button class="btn" id="wdBtn" onclick="requestWithdrawal()">💸 Minta Penarikan</button>
+      </div>
+      <div id="wdMsg" class="hidden" style="margin-top:10px"></div>
+    </div>
+    <div class="card">
+      <h2>📜 Riwayat Penarikan</h2>
+      <div id="wdHistory"><p class="muted">⏳ Memuat…</p></div>
+    </div>
+    <div class="card">
+      <h2>📈 Riwayat Margin</h2>
+      <p class="muted">Margin masuk dompet saat order dibayar. Bila order di-refund, margin ditarik balik.</p>
+      <div id="marginHistory"><p class="muted">⏳ Memuat…</p></div>
+    </div>
+    </section>
+
+    <!-- ============ TAB ❓ BANTUAN ============ -->
+    <section id="rtab-bantuan" class="rtab">
     <!-- (6) Menu Bantuan — ronde 81 -->
     <div class="card">
       <h2>❓ Menu Bantuan</h2>
@@ -190,6 +283,10 @@
       <div id="helpDefault" class="note" style="white-space:pre-wrap"></div>
     </div>
 
+    </section>
+
+    <!-- ============ TAB 🔗 SS LOGIN ============ -->
+    <section id="rtab-sslogin" class="rtab">
     <!-- (7) URL SS Login kustom — ronde 84 -->
     <div class="card">
       <h2>🔗 URL SS Login</h2>
@@ -205,19 +302,10 @@
       <p class="muted" style="margin-top:12px">🔗 URL aktif saat ini: <span id="ssEffectiveUrl" class="mono"></span></p>
     </div>
 
-    <!-- (1)+(2) Produk & margin -->
-    <div class="card">
-      <div class="flex">
-        <h2 style="flex:1">🛍️ Produk &amp; Margin</h2>
-        <button class="btn sm ghost" onclick="loadProducts(true)">↻ Muat ulang</button>
-      </div>
-      <p class="muted">Aktifkan produk yang mau dijual di botmu. Margin = harga reseller − harga Blukutuk; harga jual di botmu = harga Blukutuk + margin.</p>
-      <p class="muted" id="prodCacheNote"></p>
-      <div id="productsBox"><p class="muted">⏳ Memuat produk…</p></div>
-    </div>
+    </section>
   </section>
 </main>
-<footer>Panel Reseller Blukutuk³ Store — Ronde 84 · v1</footer>
+<footer>Panel Reseller Blukutuk³ Store — Ronde 117 · v1</footer>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -304,6 +392,143 @@ function showDash(){
   showEl($('whoBox')); showEl($('logoutBtn'));
 }
 
+/* ---------- tab dashboard (ronde 117) — pola panel admin ----------
+ * Dompet margin + penarikan (Narik) — ronde 117. Daftar e-wallet/bank
+ * HARUS SAMA dengan RESELLER_WITHDRAW_METHODS di src/reseller.js
+ * (server memvalidasi ulang — pilihan di sini hanya kenyamanan).
+ * Estimasi penarikan: requested_at + 24 jam (janji "Diproses maks
+ * 24 jam"); tanggal SQLite disimpan UTC, ditampilkan WIB. */
+
+/* ---------- dompet & penarikan (ronde 117) ---------- */
+var walletCache = null;
+function wdStatusBadge(s){
+  if(s === 'paid') return '<span class="badge ok">✅ Sudah dibayar</span>';
+  if(s === 'canceled') return '<span class="badge bad">❌ Dibatalkan</span>';
+  return '<span class="badge warn">⏳ Menunggu diproses</span>';
+}
+function fmtWib(sqliteTs){
+  if(!sqliteTs) return '—';
+  var d = new Date(String(sqliteTs).replace(' ', 'T') + 'Z');
+  if(isNaN(d.getTime())) return esc(sqliteTs);
+  return d.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+function wdDeadline(sqliteTs){
+  var d = new Date(String(sqliteTs).replace(' ', 'T') + 'Z');
+  if(isNaN(d.getTime())) return '';
+  return new Date(d.getTime() + 24*60*60*1000).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+async function loadWallet(force){
+  var bal = $('walletBalance');
+  if(bal) bal.textContent = '⏳ Memuat…';
+  try{
+    var d = await api('/reseller/wallet');
+    walletCache = d;
+    $('walletBalance').textContent = rupiah(d.balance);
+    $('walletTotalMargin').textContent = rupiah(d.total_margin);
+    $('walletOrders').textContent = String(d.orders_count || 0);
+    var wh = $('wdHistory');
+    var list = d.withdrawals || [];
+    if(!list.length){ wh.innerHTML = '<p class="muted">Belum ada penarikan.</p>'; }
+    else{
+      wh.innerHTML = '<table><tr><th>Tanggal</th><th>Jumlah</th><th>Tujuan</th><th>Status</th><th></th></tr>' + list.map(function(w){
+        var est = (w.status === 'requested')
+          ? '<br><span class="muted">Estimasi selesai maks ' + esc(wdDeadline(w.requested_at)) + ' WIB</span>'
+          : (w.status === 'paid' && w.paid_at ? '<br><span class="muted">Dibayar ' + esc(fmtWib(w.paid_at)) + ' WIB' + (w.paid_note ? ' — ' + esc(w.paid_note) : '') + '</span>' : '');
+        var cancel = (w.status === 'requested')
+          ? '<button class="btn sm ghost" onclick="cancelWithdrawal(' + Number(w.id) + ')">Batalkan</button>' : '';
+        return '<tr><td>' + esc(fmtWib(w.requested_at)) + ' WIB</td><td>' + rupiah(w.amount) + '</td><td>' + esc(w.method) + '<br><span class="mono">' + esc(w.account_number) + '</span> (' + esc(w.account_name) + ')</td><td>' + wdStatusBadge(w.status) + est + '</td><td>' + cancel + '</td></tr>';
+      }).join('') + '</table>';
+    }
+    var mh = $('marginHistory');
+    var margins = d.margins || [];
+    if(!margins.length){ mh.innerHTML = '<p class="muted">Belum ada margin — margin masuk saat ada order lewat botmu.</p>'; }
+    else{
+      mh.innerHTML = '<table><tr><th>Tanggal</th><th>Order</th><th>Produk</th><th>Total</th><th>Margin</th><th>Status</th></tr>' + margins.map(function(m){
+        return '<tr><td>' + esc(fmtWib(m.created_at)) + ' WIB</td><td class="mono">' + esc(m.code) + '</td><td>' + esc(m.product_name) + ' — ' + esc(m.variant_name) + '</td><td>' + rupiah(m.total) + '</td><td>' + rupiah(m.margin) + '</td><td>' + (m.credited ? '<span class="badge ok">✅ Masuk dompet</span>' : '<span class="badge warn">⏳ Belum masuk</span>') + '</td></tr>';
+      }).join('') + '</table>';
+    }
+  }catch(e){
+    if($('walletBalance')) $('walletBalance').textContent = '—';
+    var wh2 = $('wdHistory'); if(wh2) wh2.innerHTML = '<div class="err">❌ Gagal memuat dompet: ' + esc(e.message) + '</div>';
+    var mh2 = $('marginHistory'); if(mh2) mh2.innerHTML = '';
+  }
+}
+function updateWdMethod(){
+  var m = $('wdMethod').value;
+  var wrap = $('wdMethodCustomWrap');
+  if(m === 'Lainnya'){ wrap.classList.remove('hidden'); }
+  else { wrap.classList.add('hidden'); $('wdMethodCustom').value = ''; }
+}
+async function requestWithdrawal(){
+  var msg = $('wdMsg'); clearMsg(msg);
+  var btn = $('wdBtn'); btn.disabled = true;
+  var amount = Math.floor(Number($('wdAmount').value));
+  var body = {
+    amount: amount,
+    method: $('wdMethod').value,
+    method_custom: $('wdMethodCustom').value.trim(),
+    account_number: $('wdAccountNumber').value.trim(),
+    account_name: $('wdAccountName').value.trim(),
+  };
+  if(!body.method){ setMsg(msg, 'err', 'Pilih dulu e-wallet / bank-nya.'); btn.disabled = false; return; }
+  if(body.method === 'Lainnya' && (!body.method_custom || body.method_custom.length < 2)){ setMsg(msg, 'err', 'Sebutkan e-wallet / bank-nya.'); btn.disabled = false; return; }
+  if(!body.account_number){ setMsg(msg, 'err', 'Nomor rekening wajib diisi.'); btn.disabled = false; return; }
+  if(!body.account_name){ setMsg(msg, 'err', 'Nama pemilik wajib diisi.'); btn.disabled = false; return; }
+  if(!Number.isFinite(amount) || amount < 10000){ setMsg(msg, 'err', 'Minimal penarikan Rp10.000.'); btn.disabled = false; return; }
+  try{
+    var d = await api('/reseller/withdrawals', { method: 'POST', body: JSON.stringify(body) });
+    setMsg(msg, 'note', '✅ Permintaan penarikan ' + rupiah(d.withdrawal.amount) + ' terkirim. Diproses maks 24 jam — saldo dipotong sekarang, dan akan ditransfer manual oleh owner ke ' + esc(d.withdrawal.method) + ' ' + esc(d.withdrawal.account_number) + ' (' + esc(d.withdrawal.account_name) + ').');
+    toast('Permintaan penarikan terkirim — diproses maks 24 jam.');
+    $('wdAmount').value = ''; $('wdMethod').value = ''; $('wdMethodCustom').value = ''; $('wdAccountNumber').value = ''; $('wdAccountName').value = '';
+    updateWdMethod();
+    loadWallet(true);
+  }catch(e){ setMsg(msg, 'err', '❌ ' + esc(e.message)); }
+  btn.disabled = false;
+}
+async function cancelWithdrawal(id){
+  if(!confirm('Batalkan penarikan ini? Saldonya dikembalikan ke dompet.')) return;
+  try{
+    await api('/reseller/withdrawals/' + Number(id) + '/cancel', { method: 'POST' });
+    toast('Penarikan dibatalkan — saldo dikembalikan ke dompet.');
+    loadWallet(true);
+  }catch(e){ toast(e.message); }
+}
+
+/* ---------- tab dashboard (ronde 117) — pola panel admin ----------
+   Satu tab = satu menu; konten dimuat malas (lazy) saat tab pertama kali
+   dibuka supaya login tidak menunggu semua endpoint. Kembali ke tab yang
+   sudah dimuat tidak memanggil ulang (kecuali tombol muat-ulang di
+   dalam tab itu sendiri). */
+var RTABS = ['bot', 'tampilan', 'produk', 'dompet', 'bantuan', 'sslogin'];
+var rtabLoaded = {};
+var cachedBot = null; // hasil GET /reseller/bot terakhir (untuk preview banner)
+function showRtab(key){
+  if(RTABS.indexOf(key) === -1) key = 'bot';
+  RTABS.forEach(function(k){
+    var sec = $('rtab-' + k);
+    if(sec) sec.classList.toggle('active', k === key);
+  });
+  document.querySelectorAll('#resTabs button').forEach(function(b){
+    b.classList.toggle('active', b.dataset.rtab === key);
+  });
+  if(rtabLoaded[key]) return;
+  rtabLoaded[key] = true;
+  if(key === 'bot') loadBotStatus();
+  else if(key === 'tampilan') loadTampilan();
+  else if(key === 'produk') loadProducts(false);
+  else if(key === 'dompet') loadWallet(false);
+  else if(key === 'bantuan') loadHelpText();
+  else if(key === 'sslogin') loadSsLoginUrl();
+}
+async function loadTampilan(){
+  // Nama bot sudah di-prefill dari /me di enterDashboard/boot.
+  // Preview banner butuh effective_banner_url dari GET /reseller/bot —
+  // pakai cache bila tab Bot sudah pernah dibuka, bila belum muat dulu
+  // (loadBotStatus juga mengisi preview).
+  if(!cachedBot){ await loadBotStatus(); return; }
+  renderBannerPreview(cachedBot);
+}
+
 /* ---------- login / logout ---------- */
 async function doLogin(){
   const username = $('loginUsername').value.trim();
@@ -346,18 +571,15 @@ async function enterDashboard(){
     const r = me.reseller || {};
     $('whoName').textContent = r.name || r.username || 'Reseller';
     $('whoUser').textContent = r.username ? '@'+r.username : '';
-    // Prefill nama bot + banner dari /me bila ada (bot endpoint tetap
-    // sumber utama status bot; ini hanya isi awal supaya tidak kosong).
+    // Prefill nama bot dari /me bila ada (bot endpoint tetap sumber
+    // utama status bot + banner; preview banner diisi tab Tampilan).
     if(r.bot_name !== undefined && r.bot_name !== null) $('botNameInput').value = r.bot_name || '';
-    if(r.banner_url !== undefined && r.banner_url !== null) $('bannerInput').value = r.banner_url || '';
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
     setMsg($('dashErr'), 'err', 'Gagal memuat profil: ' + esc(e.message || 'kesalahan tidak diketahui') + ' <button class="btn sm ghost" onclick="enterDashboard()">↻ Coba lagi</button>');
   }
-  loadBotStatus();
-  loadProducts(false);
-  loadHelpText();
-  loadSsLoginUrl();
+  // Ronde 117: konten tab dimuat malas — hanya tab Bot saat masuk.
+  showRtab('bot');
 }
 
 /* ---------- (3) token bot ---------- */
@@ -392,6 +614,7 @@ async function loadBotStatus(){
   try{
     const bot = await api('/reseller/bot');
     loading = false; clearWatchdog('bot');
+    cachedBot = bot; // ronde 117: dipakai tab Tampilan (preview banner)
     box.innerHTML = botBoxHtml(bot);
     renderBannerPreview(bot);
   }catch(e){
@@ -466,41 +689,105 @@ async function saveBotName(){
   }
 }
 
-/* ---------- (5) banner ---------- */
+/* ---------- (5) banner — ronde 117: upload gambar, bukan URL ---------- */
+// Batas file di klien (server menegakkan lagi via magic + 5 MB —
+// validasi klien hanya supaya salah pilih langsung ketahuan).
+const MAX_BANNER_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+const BANNER_FILE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+var bannerSelectedFile = null; // file yang dipilih, belum di-upload
+function bannerFileError(f){
+  if(!f) return 'Pilih file gambar dulu.';
+  if(BANNER_FILE_TYPES.indexOf(f.type) === -1) return 'File bukan gambar — pilih PNG, JPG, WebP, atau GIF.';
+  if(f.size > MAX_BANNER_FILE_BYTES) return 'Gambar terlalu besar — maks 5 MB (file ini ' + (f.size / 1048576).toFixed(1) + ' MB).';
+  return null;
+}
 function renderBannerPreview(bot){
   const wrap = $('bannerPreviewWrap');
-  const custom = (($('bannerInput').value || '').trim());
-  const effective = custom || (bot && bot.effective_banner_url) || '';
+  if(!wrap) return;
+  const src = bot || cachedBot || {};
+  const effective = String(src.effective_banner_url || '');
+  const custom = String(src.banner_url || '').trim();
   const isFallback = !custom && !!effective;
   if(!effective){
     wrap.innerHTML = '<p class="muted">Belum ada banner — bot memakai teks menu tanpa foto.</p>';
     return;
   }
   wrap.innerHTML = '<p class="muted">' + (isFallback ? '🖼️ Banner efektif (memakai banner default Blukutuk):' : '🖼️ Preview banner:') + '</p>'
-    + '<img class="banner-preview" src="' + esc(effective) + '" alt="Preview banner" onerror="this.outerHTML=\'<div class=\\\'err\\\'>Gambar banner gagal dimuat dari URL ini. Periksa URL-nya.</div>\'">'
-    + (isFallback ? '<p class="muted">Isi URL banner sendiri di atas untuk mengganti banner default.</p>' : '');
+    + '<img class="banner-preview" src="' + esc(effective) + '" alt="Preview banner" onerror="this.outerHTML=\'<div class=\\\'err\\\'>Gambar banner gagal dimuat. Coba upload ulang.</div>\'">'
+    + (isFallback ? '<p class="muted">Upload gambar sendiri di atas untuk mengganti banner default.</p>' : '');
 }
-function previewBannerInput(){
-  // Preview live dari isi input (tanpa menyimpan).
-  renderBannerPreview(null);
-}
-async function saveBanner(){
-  const url = $('bannerInput').value.trim();
+function previewBannerFile(){
+  const input = $('bannerFileInput');
+  const f = input && input.files && input.files[0];
+  bannerSelectedFile = f || null;
   const msg = $('bannerMsg');
-  const btn = $('bannerBtn');
-  btn.disabled = true; btn.textContent = '⏳ Menyimpan…';
+  if(!f){ clearMsg(msg); renderBannerPreview(cachedBot); return; }
+  const err = bannerFileError(f);
+  if(err){ setMsg(msg, 'err', err); renderBannerPreview(cachedBot); return; }
+  clearMsg(msg);
+  // Preview lokal (FileReader, data URL) — belum disimpan sampai Upload.
+  const reader = new FileReader();
+  reader.onload = function(){
+    $('bannerPreviewWrap').innerHTML = '<p class="muted">🖼️ Preview file baru (belum disimpan — tekan Upload Gambar):</p>'
+      + '<img class="banner-preview" src="' + reader.result + '" alt="Preview banner baru">';
+  };
+  reader.readAsDataURL(f);
+}
+async function uploadBannerFile(){
+  const msg = $('bannerMsg');
+  const btn = $('bannerUploadBtn');
+  const input = $('bannerFileInput');
+  const f = bannerSelectedFile || (input && input.files && input.files[0]);
+  const err = bannerFileError(f);
+  if(err){ setMsg(msg, 'err', err); return; }
+  btn.disabled = true; btn.textContent = '⏳ Mengupload…';
   clearMsg(msg);
   try{
-    const r = await api('/reseller/banner', { method:'PUT', body: JSON.stringify({ banner_url: url }) });
-    if(!url) setMsg(msg, 'ok', 'Banner dikosongkan — bot memakai banner default Blukutuk.');
-    else setMsg(msg, 'ok', 'Banner disimpan.');
+    // FormData (bukan api() JSON): browser yang mengisi boundary
+    // multipart; JANGAN set Content-Type manual.
+    const fd = new FormData();
+    fd.append('file', f);
+    const res = await fetch(API + '/reseller/banner/upload', { method: 'POST', headers: { 'x-reseller-token': resellerToken }, body: fd });
+    const text = await res.text();
+    let data; try{ data = JSON.parse(text); }catch(e){ data = { error: text.slice(0, 200) }; }
+    if(res.status === 401) return backToLogin();
+    if(!res.ok) throw new Error((data && (data.error || data.message)) || ('HTTP ' + res.status));
+    cachedBot = cachedBot || {};
+    cachedBot.banner_url = data.banner_url || '';
+    cachedBot.effective_banner_url = data.effective_banner_url || cachedBot.effective_banner_url || '';
+    if(input) input.value = '';
+    bannerSelectedFile = null;
+    setMsg(msg, 'ok', 'Banner disimpan.');
     toast('Banner disimpan.');
-    renderBannerPreview(r);
+    renderBannerPreview(cachedBot);
   }catch(e){
-    if(e && e.message==='UNAUTHORIZED') return backToLogin();
-    setMsg(msg, 'err', esc(e.message || 'Gagal menyimpan banner.'));
+    setMsg(msg, 'err', esc(e.message || 'Gagal mengupload banner.'));
   }finally{
-    btn.disabled = false; btn.textContent = '💾 Simpan Banner';
+    btn.disabled = false; btn.textContent = '📤 Upload Gambar';
+  }
+}
+async function clearBanner(){
+  if(!confirm('Hapus banner custom? Bot memakai banner default Blukutuk.')) return;
+  const msg = $('bannerMsg');
+  const btn = $('bannerClearBtn');
+  btn.disabled = true; btn.textContent = '⏳ Menghapus…';
+  clearMsg(msg);
+  try{
+    const r = await api('/reseller/banner', { method: 'PUT', body: JSON.stringify({ banner_url: '' }) });
+    cachedBot = cachedBot || {};
+    cachedBot.banner_url = '';
+    cachedBot.effective_banner_url = r.effective_banner_url || '';
+    const input = $('bannerFileInput');
+    if(input) input.value = '';
+    bannerSelectedFile = null;
+    setMsg(msg, 'ok', 'Banner dikosongkan — bot memakai banner default Blukutuk.');
+    toast('Banner dihapus.');
+    renderBannerPreview(cachedBot);
+  }catch(e){
+    if(e && e.message === 'UNAUTHORIZED') return backToLogin();
+    setMsg(msg, 'err', esc(e.message || 'Gagal menghapus banner.'));
+  }finally{
+    btn.disabled = false; btn.textContent = '🗑️ Hapus Banner';
   }
 }
 
@@ -737,11 +1024,8 @@ function setCacheNote(t){ const el = $('prodCacheNote'); if(el) el.textContent =
     $('whoName').textContent = r.name || r.username || 'Reseller';
     $('whoUser').textContent = r.username ? '@'+r.username : '';
     if(r.bot_name !== undefined && r.bot_name !== null) $('botNameInput').value = r.bot_name || '';
-    if(r.banner_url !== undefined && r.banner_url !== null) $('bannerInput').value = r.banner_url || '';
-    loadBotStatus();
-    loadProducts(false);
-    loadHelpText();
-  loadSsLoginUrl();
+    // Ronde 117: konten tab dimuat malas — hanya tab Bot saat masuk.
+    showRtab('bot');
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') backToLogin('Sesi sudah berakhir. Silakan login ulang.');
     else showLogin('Tidak bisa menghubungi server (' + (e.message || 'kesalahan tidak diketahui') + '). Periksa koneksi lalu login lagi.');
