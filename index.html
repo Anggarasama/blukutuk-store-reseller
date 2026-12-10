@@ -184,6 +184,18 @@
       <div id="botNameMsg" class="hidden" style="margin-top:10px"></div>
     </div>
 
+    <!-- (4b) Catatan tambahan di bawah menu utama — ronde 120 -->
+    <div class="card">
+      <h2>📝 Catatan Tambahan di Bawah Menu Utama</h2>
+      <p class="muted">Teks bebas yang tampil DI BAWAH teks /menu di bot reseller — misalnya kontak lain, jam layanan, atau info promo. Teks menu di atasnya tetap sama seperti Blukutuk. Kosongkan untuk tidak menampilkan apa-apa.</p>
+      <label>Catatan (maks 1000 karakter)</label>
+      <textarea id="menuNoteInput" rows="4" maxlength="1000" placeholder="Contoh: 📞 Contact admin: @username — fast respon 08.00–22.00 WIB"></textarea>
+      <div class="flex" style="margin-top:12px">
+        <button class="btn" id="menuNoteBtn" onclick="saveMenuNote()">💾 Simpan Catatan</button>
+      </div>
+      <div id="menuNoteMsg" class="hidden" style="margin-top:10px"></div>
+    </div>
+
     <!-- (5) Banner — ronde 117: upload gambar, bukan URL -->
     <div class="card">
       <h2>🖼️ Banner Bot</h2>
@@ -310,7 +322,7 @@
     </section>
   </section>
 </main>
-<footer>Panel Reseller Blukutuk³ Store — Ronde 118 · v1</footer>
+<footer>Panel Reseller Blukutuk³ Store — Ronde 120 · v1</footer>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -758,6 +770,9 @@ function renderBotBox(bot){
   cachedBot = bot; // ronde 117: dipakai tab Tampilan (preview banner)
   $('botBox').innerHTML = botBoxHtml(bot);
   renderBannerPreview(bot);
+  // Ronde 120: prefill catatan menu (input ada di tab Tampilan, tapi
+  // elemennya sudah ada di DOM walau tabnya belum aktif).
+  if($('menuNoteInput')) $('menuNoteInput').value = bot.menu_note || '';
 }
 async function loadBotStatus(force){
   // Ronde 118 (SWR): cache ada -> tampil instan + refresh latar.
@@ -854,6 +869,26 @@ async function saveBotName(){
     setMsg(msg, 'err', esc(e.message || 'Gagal menyimpan nama bot.'));
   }finally{
     btn.disabled = false; btn.textContent = '💾 Simpan Nama';
+  }
+}
+
+/* ---------- (4b) catatan menu — ronde 120 ---------- */
+async function saveMenuNote(){
+  const note = $('menuNoteInput').value.trim();
+  const msg = $('menuNoteMsg');
+  const btn = $('menuNoteBtn');
+  btn.disabled = true; btn.textContent = '⏳ Menyimpan…';
+  clearMsg(msg);
+  try{
+    const r = await api('/reseller/menu-note', { method:'PUT', body: JSON.stringify({ menu_note: note }) });
+    setMsg(msg, 'ok', (r.menu_note || '') ? 'Catatan disimpan — akan tampil di bawah teks /menu bot reseller.' : 'Catatan dikosongkan — menu bot kembali seperti semula.');
+    toast('Catatan menu disimpan.');
+    blkCacheDropBot(); // ronde 118: catatan ikut tersimpan di data bot
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    setMsg(msg, 'err', esc(e.message || 'Gagal menyimpan catatan.'));
+  }finally{
+    btn.disabled = false; btn.textContent = '💾 Simpan Catatan';
   }
 }
 
