@@ -165,6 +165,7 @@
     <div class="card">
       <h2>🤖 Bot Telegram</h2>
       <p class="muted">Tempel token dari BotFather. Bot reseller jalan di server Blukutuk — pembeli chat bot ini, bukan bot utama.</p>
+      <p class="muted" id="botCacheNote"></p>
       <div id="botBox"><p class="muted">⏳ Memuat status bot…</p></div>
     </div>
     </section>
@@ -187,6 +188,7 @@
     <div class="card">
       <h2>🖼️ Banner Bot</h2>
       <p class="muted">Foto banner yang dikirim di setiap menu bot reseller. Upload gambar (PNG/JPG/WebP/GIF, maks 5 MB). Hapus banner untuk memakai banner default Blukutuk.</p>
+      <p class="muted" id="tampilanCacheNote"></p>
       <label>Pilih gambar banner (maks 5 MB)</label>
       <input id="bannerFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" onchange="previewBannerFile()">
       <div class="flex" style="margin-top:12px">
@@ -222,6 +224,7 @@
         <button class="btn sm ghost" onclick="loadWallet(true)">↻ Muat ulang</button>
       </div>
       <p class="muted">Margin tiap order yang masuk lewat botmu terkumpul di sini. Penarikan diproses <b>maks 24 jam</b> — transfer manual oleh owner.</p>
+      <p class="muted" id="walletCacheNote"></p>
       <div class="flex" style="gap:12px;flex-wrap:wrap">
         <div class="note" style="flex:1;min-width:140px"><div class="muted">Saldo bisa ditarik</div><div id="walletBalance" style="font-size:22px;font-weight:800">—</div></div>
         <div class="note" style="flex:1;min-width:140px"><div class="muted">Total margin (order aktif)</div><div id="walletTotalMargin" style="font-size:22px;font-weight:800">—</div></div>
@@ -270,6 +273,7 @@
     <div class="card">
       <h2>❓ Menu Bantuan</h2>
       <p class="muted">Teks yang tampil di menu Bantuan bot Telegram kamu. Kosongkan untuk memakai teks default Blukutuk (di bawah). Tulis dengan format Markdown Telegram — contoh: *tebal* untuk tebal. Bila formatnya rusak, bot menampilkan teks biasa.</p>
+      <p class="muted" id="helpCacheNote"></p>
       <label>Teks Bantuan (maks 3000 karakter)</label>
       <textarea id="helpTextInput" rows="8" maxlength="3000" placeholder="Contoh: Halo Kak! Ada kendala? Hubungi admin kami di @username …" oninput="updateHelpPreview()"></textarea>
       <div class="flex" style="margin-top:12px">
@@ -291,6 +295,7 @@
     <div class="card">
       <h2>🔗 URL SS Login</h2>
       <p class="muted">Link web tempat buyer mengunggah screenshot login sebagai bukti garansi. Pilih salah satu — pilihan tidak boleh kosong:</p>
+      <p class="muted" id="ssCacheNote"></p>
       <label style="display:block;margin:8px 0"><input type="radio" name="ssMode" value="default" checked onchange="updateSsLoginMode()"> Pakai URL Blukutuk (default)<br><span class="muted" id="ssDefaultUrl"></span></label>
       <label style="display:block;margin:8px 0"><input type="radio" name="ssMode" value="custom" onchange="updateSsLoginMode()"> Pakai URL custom (web SS Login kamu sendiri)</label>
       <label>URL custom (harus http:// atau https://&hellip;)</label>
@@ -305,7 +310,7 @@
     </section>
   </section>
 </main>
-<footer>Panel Reseller Blukutuk³ Store — Ronde 117 · v1</footer>
+<footer>Panel Reseller Blukutuk³ Store — Ronde 118 · v1</footer>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -365,6 +370,117 @@ function clearToken(){
   try{ localStorage.removeItem(TOKEN_KEY); }catch(e){}
 }
 
+/* ---------- RONDE 118: cache client-side localStorage (stale-while-revalidate) ----------
+   Pola yang sama seperti panel admin (ronde 75), dipindah ke panel reseller
+   karena Anggara (10 Des 18:07 WIB): panel reseller memuatnya lambat banget,
+   khususnya PAS MEMUAT PRODUK. Akar lambatnya (diukur, bukan tebakan):
+   GET /reseller/products melakukan ~99 round trip Turso BERURUTAN per
+   panggilan (N+1: 24 produk x toggle+varian + 49 margin per varian) —
+   ronde 118 juga men-batch endpoint itu di server (4 query) — DAN panel
+   tidak punya cache data sama sekali (localStorage hanya token + tema),
+   sehingga tiap buka ulang panel / tiap buka tab Produk, fetch penuh
+   diulang dari nol dengan spinner.
+   Pola: bila cache ada -> render LANGSUNG dari cache (tanpa menunggu
+   fetch), lalu fetch fresh diam-diam di belakang layar dan perbarui view
+   saat data baru tiba. Bila tidak ada cache -> perilaku lama (spinner +
+   watchdog). Cache lebih tua dari TTL tetap ditampilkan sebagai fallback
+   (dengan penanda waktu + "(mungkin basi)") — jangan tampilkan spinner
+   kosong bila ada cache. Cache > 24 jam dianggap tidak ada.
+   TTL: produk 5 mnt, bot 5 mnt, bantuan 5 mnt, SS Login 5 mnt,
+   DOMPET 1 mnt — saldo + status penarikan adalah uang, jadi TTL-nya
+   paling pendek; validasi penarikan tetap di server (saldo atomik),
+   jadi saldo basi di layar tidak pernah bisa menarik melebihi saldo.
+   Yang di-cache HANYA data API mentah (GET): /reseller/bot,
+   /reseller/products, /reseller/help, /reseller/ss-login-url,
+   /reseller/wallet. /reseller/me TIDAK di-cache — itu gerbang auth
+   (validasi sesi); harus tetap fresh tiap buka panel.
+   Ketahanan: semua baca/tulis localStorage di-try/catch; cache rusak
+   (JSON invalid), kuota penuh, atau respons > ~200 KB -> abaikan cache
+   dan fetch seperti biasa, JANGAN pernah crash page. Bila kuota penuh,
+   semua entri blk_cache: dihapus (semuanya bisa di-fetch ulang) lalu
+   tulis dicoba sekali lagi.
+   Watchdog: TIDAK dipasang di jalur cache (view sudah tampil dari
+   cache) — background fetch yang menggantung hanya jadi catatan kecil
+   "Gagal memperbarui". Watchdog error hanya bila TIDAK ADA cache dan
+   fetch menggantung (perilaku lama).
+   Invalidasi pasca-mutasi: simpan token/nama/banner, simpan margin,
+   toggle produk, simpan bantuan/SS Login, minta/batalkan penarikan ->
+   hapus entri cache yang terdampak (blkCacheDrop*) SEBELUM me-render
+   ulang, supaya view berikutnya fresh dari server.
+   Buka tab: tiap masuk tab, loader dipanggil lagi (pola admin) — cache
+   tampil instan + refresh latar jalan; dulu tab hanya dimuat sekali per
+   sesi (rtabLoaded) sehingga buka ulang panel selalu menunggu fetch. */
+const BLK_CACHE_PREFIX = 'blk_cache:';
+const BLK_CACHE_MAX_BYTES = 200 * 1024; // jangan cache respons > ~200 KB
+const BLK_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000; // cache > 24 jam = tidak ada
+const RCACHE_KEYS = { bot: '/reseller/bot', products: '/reseller/products', help: '/reseller/help', sslogin: '/reseller/ss-login-url', wallet: '/reseller/wallet' };
+const RCACHE_TTL_MS = { bot: 5 * 60 * 1000, products: 5 * 60 * 1000, help: 5 * 60 * 1000, sslogin: 5 * 60 * 1000, wallet: 60 * 1000 };
+function blkCacheRead(key){
+  try{
+    const raw = localStorage.getItem(BLK_CACHE_PREFIX + key);
+    if(!raw) return null;
+    const e = JSON.parse(raw);
+    if(!e || typeof e !== 'object' || !('data' in e) || typeof e.savedAt !== 'number') return null;
+    const age = Date.now() - e.savedAt;
+    if(age > BLK_CACHE_MAX_AGE_MS || age < -60000) return null; // terlalu tua / jam perangkat aneh
+    return e;
+  }catch(err){ return null; }
+}
+function blkCachePrune(){
+  try{
+    const keys = [];
+    for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(k && k.indexOf(BLK_CACHE_PREFIX) === 0) keys.push(k); }
+    for(const k of keys){ try{ localStorage.removeItem(k); }catch(e){} }
+  }catch(e){}
+}
+function blkCacheWrite(key, data, savedAt){
+  try{
+    const entry = { data: data, savedAt: (typeof savedAt === 'number' ? savedAt : Date.now()) };
+    const raw = JSON.stringify(entry);
+    if(raw.length > BLK_CACHE_MAX_BYTES) return false;
+    try{ localStorage.setItem(BLK_CACHE_PREFIX + key, raw); }
+    catch(e){ blkCachePrune(); try{ localStorage.setItem(BLK_CACHE_PREFIX + key, raw); }catch(e2){ return false; } }
+    return true;
+  }catch(e){ return false; }
+}
+function blkCacheDel(key){ try{ localStorage.removeItem(BLK_CACHE_PREFIX + key); }catch(e){} }
+function blkCacheDropBot(){ blkCacheDel(RCACHE_KEYS.bot); }
+function blkCacheDropProducts(){ blkCacheDel(RCACHE_KEYS.products); }
+function blkCacheDropWallet(){ blkCacheDel(RCACHE_KEYS.wallet); }
+function blkCacheDropHelp(){ blkCacheDel(RCACHE_KEYS.help); }
+function blkCacheDropSsLogin(){ blkCacheDel(RCACHE_KEYS.sslogin); }
+function blkCacheAgeLabel(savedAt){
+  const ms = Date.now() - savedAt;
+  if(ms < 60000) return 'baru saja';
+  const m = Math.floor(ms / 60000);
+  if(m < 60) return m + ' mnt lalu';
+  const h = Math.floor(m / 60);
+  if(h < 24) return h + ' jam lalu';
+  return Math.floor(h / 24) + ' hari lalu';
+}
+function blkCacheNoteText(savedAt, ttlMs){
+  const stale = (Date.now() - savedAt) > ttlMs;
+  return '🕐 Data ' + blkCacheAgeLabel(savedAt) + (stale ? ' (mungkin basi)' : '') + ' • diperbarui otomatis…';
+}
+function blkCacheFailText(savedAt){
+  return '⚠️ Gagal memperbarui — data ' + blkCacheAgeLabel(savedAt);
+}
+function setRCacheNote(id, text){ try{ const el = document.getElementById(id); if(el) el.textContent = text || ''; }catch(e){} }
+// Refresh latar bersama (stale-while-revalidate): fetch segar, simpan
+// cache, render ulang, perbarui catatan. Gagal -> catatan gagal (view
+// cache tetap tampil). 401 -> sesi mati -> kembali ke login (kontrak).
+async function bgRefresh(key, fetchFn, renderFn, noteId, ttlMs, savedAt){
+  try{
+    const data = await fetchFn();
+    blkCacheWrite(key, data);
+    renderFn(data);
+    setRCacheNote(noteId, blkCacheNoteText(Date.now(), ttlMs));
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    setRCacheNote(noteId, blkCacheFailText(savedAt));
+  }
+}
+
 /* ---------- watchdog (ronde 72) ----------
    Timer independen: bila box masih menampilkan placeholder loading saat
    timer berbunyi, tampilkan error + tombol "Coba lagi" apa pun keadaan
@@ -417,36 +533,54 @@ function wdDeadline(sqliteTs){
   if(isNaN(d.getTime())) return '';
   return new Date(d.getTime() + 24*60*60*1000).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
+/* Render isi dompet dari data (dipakai jalur cache + jalur fetch —
+// satu render, supaya tampilan cache dan tampilan segar identik). */
+function renderWalletBox(d){
+  walletCache = d;
+  $('walletBalance').textContent = rupiah(d.balance);
+  $('walletTotalMargin').textContent = rupiah(d.total_margin);
+  $('walletOrders').textContent = String(d.orders_count || 0);
+  var wh = $('wdHistory');
+  var list = d.withdrawals || [];
+  if(!list.length){ wh.innerHTML = '<p class="muted">Belum ada penarikan.</p>'; }
+  else{
+    wh.innerHTML = '<table><tr><th>Tanggal</th><th>Jumlah</th><th>Tujuan</th><th>Status</th><th></th></tr>' + list.map(function(w){
+      var est = (w.status === 'requested')
+        ? '<br><span class="muted">Estimasi selesai maks ' + esc(wdDeadline(w.requested_at)) + ' WIB</span>'
+        : (w.status === 'paid' && w.paid_at ? '<br><span class="muted">Dibayar ' + esc(fmtWib(w.paid_at)) + ' WIB' + (w.paid_note ? ' — ' + esc(w.paid_note) : '') + '</span>' : '');
+      var cancel = (w.status === 'requested')
+        ? '<button class="btn sm ghost" onclick="cancelWithdrawal(' + Number(w.id) + ')">Batalkan</button>' : '';
+      return '<tr><td>' + esc(fmtWib(w.requested_at)) + ' WIB</td><td>' + rupiah(w.amount) + '</td><td>' + esc(w.method) + '<br><span class="mono">' + esc(w.account_number) + '</span> (' + esc(w.account_name) + ')</td><td>' + wdStatusBadge(w.status) + est + '</td><td>' + cancel + '</td></tr>';
+    }).join('') + '</table>';
+  }
+  var mh = $('marginHistory');
+  var margins = d.margins || [];
+  if(!margins.length){ mh.innerHTML = '<p class="muted">Belum ada margin — margin masuk saat ada order lewat botmu.</p>'; }
+  else{
+    mh.innerHTML = '<table><tr><th>Tanggal</th><th>Order</th><th>Produk</th><th>Total</th><th>Margin</th><th>Status</th></tr>' + margins.map(function(m){
+      return '<tr><td>' + esc(fmtWib(m.created_at)) + ' WIB</td><td class="mono">' + esc(m.code) + '</td><td>' + esc(m.product_name) + ' — ' + esc(m.variant_name) + '</td><td>' + rupiah(m.total) + '</td><td>' + rupiah(m.margin) + '</td><td>' + (m.credited ? '<span class="badge ok">✅ Masuk dompet</span>' : '<span class="badge warn">⏳ Belum masuk</span>') + '</td></tr>';
+    }).join('') + '</table>';
+  }
+}
 async function loadWallet(force){
+  // Ronde 118 (SWR): cache ada -> tampil instan + refresh latar.
+  // TTL dompet hanya 60 detik — saldo + status penarikan harus segar.
+  if(!force){
+    const ce = blkCacheRead(RCACHE_KEYS.wallet);
+    if(ce){
+      renderWalletBox(ce.data);
+      setRCacheNote('walletCacheNote', blkCacheNoteText(ce.savedAt, RCACHE_TTL_MS.wallet));
+      bgRefresh(RCACHE_KEYS.wallet, function(){ return api('/reseller/wallet'); }, renderWalletBox, 'walletCacheNote', RCACHE_TTL_MS.wallet, ce.savedAt);
+      return;
+    }
+  }
   var bal = $('walletBalance');
   if(bal) bal.textContent = '⏳ Memuat…';
   try{
     var d = await api('/reseller/wallet');
-    walletCache = d;
-    $('walletBalance').textContent = rupiah(d.balance);
-    $('walletTotalMargin').textContent = rupiah(d.total_margin);
-    $('walletOrders').textContent = String(d.orders_count || 0);
-    var wh = $('wdHistory');
-    var list = d.withdrawals || [];
-    if(!list.length){ wh.innerHTML = '<p class="muted">Belum ada penarikan.</p>'; }
-    else{
-      wh.innerHTML = '<table><tr><th>Tanggal</th><th>Jumlah</th><th>Tujuan</th><th>Status</th><th></th></tr>' + list.map(function(w){
-        var est = (w.status === 'requested')
-          ? '<br><span class="muted">Estimasi selesai maks ' + esc(wdDeadline(w.requested_at)) + ' WIB</span>'
-          : (w.status === 'paid' && w.paid_at ? '<br><span class="muted">Dibayar ' + esc(fmtWib(w.paid_at)) + ' WIB' + (w.paid_note ? ' — ' + esc(w.paid_note) : '') + '</span>' : '');
-        var cancel = (w.status === 'requested')
-          ? '<button class="btn sm ghost" onclick="cancelWithdrawal(' + Number(w.id) + ')">Batalkan</button>' : '';
-        return '<tr><td>' + esc(fmtWib(w.requested_at)) + ' WIB</td><td>' + rupiah(w.amount) + '</td><td>' + esc(w.method) + '<br><span class="mono">' + esc(w.account_number) + '</span> (' + esc(w.account_name) + ')</td><td>' + wdStatusBadge(w.status) + est + '</td><td>' + cancel + '</td></tr>';
-      }).join('') + '</table>';
-    }
-    var mh = $('marginHistory');
-    var margins = d.margins || [];
-    if(!margins.length){ mh.innerHTML = '<p class="muted">Belum ada margin — margin masuk saat ada order lewat botmu.</p>'; }
-    else{
-      mh.innerHTML = '<table><tr><th>Tanggal</th><th>Order</th><th>Produk</th><th>Total</th><th>Margin</th><th>Status</th></tr>' + margins.map(function(m){
-        return '<tr><td>' + esc(fmtWib(m.created_at)) + ' WIB</td><td class="mono">' + esc(m.code) + '</td><td>' + esc(m.product_name) + ' — ' + esc(m.variant_name) + '</td><td>' + rupiah(m.total) + '</td><td>' + rupiah(m.margin) + '</td><td>' + (m.credited ? '<span class="badge ok">✅ Masuk dompet</span>' : '<span class="badge warn">⏳ Belum masuk</span>') + '</td></tr>';
-      }).join('') + '</table>';
-    }
+    blkCacheWrite(RCACHE_KEYS.wallet, d);
+    renderWalletBox(d);
+    setRCacheNote('walletCacheNote', blkCacheNoteText(Date.now(), RCACHE_TTL_MS.wallet));
   }catch(e){
     if($('walletBalance')) $('walletBalance').textContent = '—';
     var wh2 = $('wdHistory'); if(wh2) wh2.innerHTML = '<div class="err">❌ Gagal memuat dompet: ' + esc(e.message) + '</div>';
@@ -481,6 +615,7 @@ async function requestWithdrawal(){
     toast('Permintaan penarikan terkirim — diproses maks 24 jam.');
     $('wdAmount').value = ''; $('wdMethod').value = ''; $('wdMethodCustom').value = ''; $('wdAccountNumber').value = ''; $('wdAccountName').value = '';
     updateWdMethod();
+    blkCacheDropWallet(); // ronde 118: saldo + riwayat berubah
     loadWallet(true);
   }catch(e){ setMsg(msg, 'err', '❌ ' + esc(e.message)); }
   btn.disabled = false;
@@ -490,6 +625,7 @@ async function cancelWithdrawal(id){
   try{
     await api('/reseller/withdrawals/' + Number(id) + '/cancel', { method: 'POST' });
     toast('Penarikan dibatalkan — saldo dikembalikan ke dompet.');
+    blkCacheDropWallet(); // ronde 118: saldo + riwayat berubah
     loadWallet(true);
   }catch(e){ toast(e.message); }
 }
@@ -500,7 +636,6 @@ async function cancelWithdrawal(id){
    sudah dimuat tidak memanggil ulang (kecuali tombol muat-ulang di
    dalam tab itu sendiri). */
 var RTABS = ['bot', 'tampilan', 'produk', 'dompet', 'bantuan', 'sslogin'];
-var rtabLoaded = {};
 var cachedBot = null; // hasil GET /reseller/bot terakhir (untuk preview banner)
 function showRtab(key){
   if(RTABS.indexOf(key) === -1) key = 'bot';
@@ -511,8 +646,10 @@ function showRtab(key){
   document.querySelectorAll('#resTabs button').forEach(function(b){
     b.classList.toggle('active', b.dataset.rtab === key);
   });
-  if(rtabLoaded[key]) return;
-  rtabLoaded[key] = true;
+  // Ronde 118: tiap masuk tab, loader dipanggil lagi — loader-nya yang
+  // memutuskan: cache tampil instan + refresh latar (SWR). Dulu tab hanya
+  // dimuat sekali per sesi (rtabLoaded), sehingga buka ulang panel selalu
+  // menunggu fetch penuh padahal datanya jarang berubah.
   if(key === 'bot') loadBotStatus();
   else if(key === 'tampilan') loadTampilan();
   else if(key === 'produk') loadProducts(false);
@@ -525,8 +662,20 @@ async function loadTampilan(){
   // Preview banner butuh effective_banner_url dari GET /reseller/bot —
   // pakai cache bila tab Bot sudah pernah dibuka, bila belum muat dulu
   // (loadBotStatus juga mengisi preview).
-  if(!cachedBot){ await loadBotStatus(); return; }
+  if(!cachedBot){
+    const ce = blkCacheRead(RCACHE_KEYS.bot);
+    if(ce && ce.data){
+      cachedBot = ce.data;
+      renderBannerPreview(cachedBot);
+      setRCacheNote('tampilanCacheNote', blkCacheNoteText(ce.savedAt, RCACHE_TTL_MS.bot));
+      bgRefresh(RCACHE_KEYS.bot, function(){ return api('/reseller/bot'); }, renderBotBox, 'tampilanCacheNote', RCACHE_TTL_MS.bot, ce.savedAt);
+      return;
+    }
+    await loadBotStatus(); return;
+  }
   renderBannerPreview(cachedBot);
+  const ce2 = blkCacheRead(RCACHE_KEYS.bot);
+  if(ce2) setRCacheNote('tampilanCacheNote', blkCacheNoteText(ce2.savedAt, RCACHE_TTL_MS.bot));
 }
 
 /* ---------- login / logout ---------- */
@@ -604,7 +753,23 @@ function botBoxHtml(bot){
     + '<div id="botTokenMsg" class="hidden" style="margin-top:10px"></div>';
   return html;
 }
-async function loadBotStatus(){
+/* Render status bot dari data (dipakai jalur cache + jalur fetch). */
+function renderBotBox(bot){
+  cachedBot = bot; // ronde 117: dipakai tab Tampilan (preview banner)
+  $('botBox').innerHTML = botBoxHtml(bot);
+  renderBannerPreview(bot);
+}
+async function loadBotStatus(force){
+  // Ronde 118 (SWR): cache ada -> tampil instan + refresh latar.
+  if(!force){
+    const ce = blkCacheRead(RCACHE_KEYS.bot);
+    if(ce){
+      renderBotBox(ce.data);
+      setRCacheNote('botCacheNote', blkCacheNoteText(ce.savedAt, RCACHE_TTL_MS.bot));
+      bgRefresh(RCACHE_KEYS.bot, function(){ return api('/reseller/bot'); }, renderBotBox, 'botCacheNote', RCACHE_TTL_MS.bot, ce.savedAt);
+      return;
+    }
+  }
   const box = $('botBox');
   let loading = true;
   box.innerHTML = '<p class="muted">⏳ Memuat status bot…</p>';
@@ -614,9 +779,9 @@ async function loadBotStatus(){
   try{
     const bot = await api('/reseller/bot');
     loading = false; clearWatchdog('bot');
-    cachedBot = bot; // ronde 117: dipakai tab Tampilan (preview banner)
-    box.innerHTML = botBoxHtml(bot);
-    renderBannerPreview(bot);
+    blkCacheWrite(RCACHE_KEYS.bot, bot);
+    renderBotBox(bot);
+    setRCacheNote('botCacheNote', blkCacheNoteText(Date.now(), RCACHE_TTL_MS.bot));
   }catch(e){
     loading = false; clearWatchdog('bot');
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
@@ -640,6 +805,7 @@ async function saveBotToken(){
     ok += r.running ? ' Bot sudah jalan.' : ' Bot belum jalan — hubungi owner bila tetap tidak jalan.';
     setMsg(msg, 'ok', ok);
     toast('Token bot disimpan.');
+    blkCacheDropBot(); // ronde 118: cache bot gugur supaya refresh di bawah fresh
     await loadBotStatus(); // refresh status + link t.me
   }catch(e){
     // Pesan error server ditampilkan apa adanya (kontrak).
@@ -659,6 +825,7 @@ async function deleteBotToken(){
     await api('/reseller/bot', { method:'PUT', body: JSON.stringify({ bot_token: '' }) });
     setMsg(msg, 'ok', 'Token bot dihapus. Bot reseller berhenti.');
     toast('Token bot dihapus.');
+    blkCacheDropBot(); // ronde 118
     await loadBotStatus();
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
@@ -681,6 +848,7 @@ async function saveBotName(){
     else if(r.telegram_name_set === false) ok += ' Nama Telegram (setMyName) tidak berhasil diubah — nama tetap dipakai di menu &amp; pesan bot.';
     setMsg(msg, 'ok', ok);
     toast('Nama bot disimpan.');
+    blkCacheDropBot(); // ronde 118: nama ikut tersimpan di data bot
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
     setMsg(msg, 'err', esc(e.message || 'Gagal menyimpan nama bot.'));
@@ -759,6 +927,7 @@ async function uploadBannerFile(){
     bannerSelectedFile = null;
     setMsg(msg, 'ok', 'Banner disimpan.');
     toast('Banner disimpan.');
+    blkCacheDropBot(); // ronde 118: banner baru belum ada di cache bot
     renderBannerPreview(cachedBot);
   }catch(e){
     setMsg(msg, 'err', esc(e.message || 'Gagal mengupload banner.'));
@@ -782,6 +951,7 @@ async function clearBanner(){
     bannerSelectedFile = null;
     setMsg(msg, 'ok', 'Banner dikosongkan — bot memakai banner default Blukutuk.');
     toast('Banner dihapus.');
+    blkCacheDropBot(); // ronde 118
     renderBannerPreview(cachedBot);
   }catch(e){
     if(e && e.message === 'UNAUTHORIZED') return backToLogin();
@@ -825,6 +995,7 @@ async function saveMargin(vid, basePrice){
     marginPreview(vid, basePrice);
     if(msg) msg.textContent = 'Tersimpan — harga reseller ' + rupiah(rp) + '.';
     toast('Margin disimpan: ' + rupiah(rp));
+    blkCacheDropProducts(); // ronde 118: margin di cache produk sudah berubah
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
     if(msg) msg.textContent = 'Gagal: ' + (e.message || 'kesalahan tidak diketahui');
@@ -834,14 +1005,30 @@ async function saveMargin(vid, basePrice){
 }
 /* ---------- (6) teks menu Bantuan — ronde 81 ---------- */
 var helpDefaultText = '';
-async function loadHelpText(){
+/* Render teks Bantuan dari data (dipakai jalur cache + jalur fetch). */
+function renderHelpBox(r){
+  helpDefaultText = r.default_text || '';
+  $('helpDefault').textContent = helpDefaultText;
+  // Isi kolom hanya bila kosong (jangan menimpa teks yang sedang diketik).
+  if(($('helpTextInput').value || '') === '') $('helpTextInput').value = r.help_text || '';
+  updateHelpPreview();
+}
+async function loadHelpText(force){
+  // Ronde 118 (SWR): cache ada -> tampil instan + refresh latar.
+  if(!force){
+    const ce = blkCacheRead(RCACHE_KEYS.help);
+    if(ce){
+      renderHelpBox(ce.data);
+      setRCacheNote('helpCacheNote', blkCacheNoteText(ce.savedAt, RCACHE_TTL_MS.help));
+      bgRefresh(RCACHE_KEYS.help, function(){ return api('/reseller/help'); }, renderHelpBox, 'helpCacheNote', RCACHE_TTL_MS.help, ce.savedAt);
+      return;
+    }
+  }
   try{
     const r = await api('/reseller/help');
-    helpDefaultText = r.default_text || '';
-    $('helpDefault').textContent = helpDefaultText;
-    // Isi kolom hanya bila kosong (jangan menimpa teks yang sedang diketik).
-    if(($('helpTextInput').value || '') === '') $('helpTextInput').value = r.help_text || '';
-    updateHelpPreview();
+    blkCacheWrite(RCACHE_KEYS.help, r);
+    renderHelpBox(r);
+    setRCacheNote('helpCacheNote', blkCacheNoteText(Date.now(), RCACHE_TTL_MS.help));
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
     $('helpMsg').className = 'err'; $('helpMsg').textContent = 'Gagal memuat teks Bantuan: ' + (e.message || 'kesalahan tidak diketahui');
@@ -863,6 +1050,7 @@ async function saveHelpText(){
     updateHelpPreview();
     msg.className = 'note'; msg.textContent = r.is_default ? 'Tersimpan — kembali memakai teks default Blukutuk.' : 'Teks Bantuan tersimpan.';
     toast('Teks Bantuan disimpan.');
+    blkCacheDropHelp(); // ronde 118
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
     msg.className = 'err'; msg.textContent = 'Gagal: ' + (e.message || 'kesalahan tidak diketahui');
@@ -887,14 +1075,30 @@ function updateSsLoginMode(){
   $('ssUrlInput').disabled = !custom;
   if(custom) $('ssUrlInput').focus();
 }
-async function loadSsLoginUrl(){
+/* Render URL SS Login dari data (dipakai jalur cache + jalur fetch). */
+function renderSsLoginBox(r){
+  ssLoginDefaultUrl = r.default_url || '';
+  $('ssDefaultUrl').textContent = ssLoginDefaultUrl;
+  if(r.url) $('ssUrlInput').value = r.url;
+  setSsLoginRadio(r.mode === 'custom' ? 'custom' : 'default');
+  $('ssEffectiveUrl').textContent = r.effective_url || ssLoginDefaultUrl;
+}
+async function loadSsLoginUrl(force){
+  // Ronde 118 (SWR): cache ada -> tampil instan + refresh latar.
+  if(!force){
+    const ce = blkCacheRead(RCACHE_KEYS.sslogin);
+    if(ce){
+      renderSsLoginBox(ce.data);
+      setRCacheNote('ssCacheNote', blkCacheNoteText(ce.savedAt, RCACHE_TTL_MS.sslogin));
+      bgRefresh(RCACHE_KEYS.sslogin, function(){ return api('/reseller/ss-login-url'); }, renderSsLoginBox, 'ssCacheNote', RCACHE_TTL_MS.sslogin, ce.savedAt);
+      return;
+    }
+  }
   try{
     const r = await api('/reseller/ss-login-url');
-    ssLoginDefaultUrl = r.default_url || '';
-    $('ssDefaultUrl').textContent = ssLoginDefaultUrl;
-    if(r.url) $('ssUrlInput').value = r.url;
-    setSsLoginRadio(r.mode === 'custom' ? 'custom' : 'default');
-    $('ssEffectiveUrl').textContent = r.effective_url || ssLoginDefaultUrl;
+    blkCacheWrite(RCACHE_KEYS.sslogin, r);
+    renderSsLoginBox(r);
+    setRCacheNote('ssCacheNote', blkCacheNoteText(Date.now(), RCACHE_TTL_MS.sslogin));
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
     $('ssUrlMsg').className = 'err'; $('ssUrlMsg').textContent = 'Gagal memuat URL SS Login: ' + (e.message || 'kesalahan tidak diketahui');
@@ -918,6 +1122,7 @@ async function saveSsLoginUrl(){
     $('ssEffectiveUrl').textContent = r.effective_url || '';
     msg.className = 'note'; msg.textContent = r.mode === 'custom' ? 'Tersimpan — botmu sekarang memakai URL SS Login custom.' : 'Tersimpan — kembali memakai URL SS Login Blukutuk.';
     toast('URL SS Login disimpan.');
+    blkCacheDropSsLogin(); // ronde 118
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
     msg.className = 'err'; msg.textContent = 'Gagal: ' + (e.message || 'kesalahan tidak diketahui');
@@ -981,6 +1186,7 @@ async function toggleProduct(pid, on){
     if(toggle) toggle.checked = enabled;
     if(badge){ badge.textContent = enabled ? 'Aktif di botmu' : 'Nonaktif'; badge.className = 'badge ' + (enabled ? 'ok' : 'warn'); }
     toast(enabled ? 'Produk diaktifkan di botmu.' : 'Produk dinonaktifkan di botmu.');
+    blkCacheDropProducts(); // ronde 118: status produk di cache sudah berubah
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
     if(toggle) toggle.checked = !on; // kembalikan posisi toggle
@@ -989,28 +1195,43 @@ async function toggleProduct(pid, on){
     if(toggle) toggle.disabled = false;
   }
 }
+/* Render daftar produk dari data (dipakai jalur cache + jalur fetch). */
+function renderProductsBox(r){
+  $('productsBox').innerHTML = productsHtml(r.products || [], r.groups || []);
+}
 async function loadProducts(force){
+  // Ronde 118 (SWR) — PRIORITAS: produk adalah tab yang paling lambat
+  // (endpoint lama ~99 round trip Turso berurutan; server sudah di-batch
+  // ronde ini, tapi tanpa cache pun buka ulang panel tetap menunggu
+  // fetch penuh). Cache ada -> daftar produk tampil instan + refresh
+  // latar; tidak ada cache -> perilaku lama (spinner + watchdog).
+  if(!force){
+    const ce = blkCacheRead(RCACHE_KEYS.products);
+    if(ce){
+      renderProductsBox(ce.data);
+      setRCacheNote('prodCacheNote', blkCacheNoteText(ce.savedAt, RCACHE_TTL_MS.products));
+      bgRefresh(RCACHE_KEYS.products, function(){ return api('/reseller/products'); }, renderProductsBox, 'prodCacheNote', RCACHE_TTL_MS.products, ce.savedAt);
+      return;
+    }
+  }
   const box = $('productsBox');
   let loading = true;
   box.innerHTML = '<p class="muted">⏳ Memuat produk…</p>';
-  setCacheNote('');
   armWatchdog('products', ()=>loading, ()=>{
     box.innerHTML = '<div class="err">⏰ Memuat produk terlalu lama (lebih dari ' + Math.round(WATCHDOG_MS/1000) + ' detik). Periksa koneksi, lalu tekan Coba lagi. <button class="btn sm ghost" onclick="loadProducts(true)">↻ Coba lagi</button></div>';
   });
   try{
     const r = await api('/reseller/products');
     loading = false; clearWatchdog('products');
-    box.innerHTML = productsHtml(r.products || [], r.groups || []);
-    var note = '📦 ' + (r.products || []).length + ' produk dimuat.';
-    if(r.groups && r.groups.length) note += ' ' + r.groups.length + ' grup katalog.';
-    setCacheNote(note);
+    blkCacheWrite(RCACHE_KEYS.products, r);
+    renderProductsBox(r);
+    setRCacheNote('prodCacheNote', blkCacheNoteText(Date.now(), RCACHE_TTL_MS.products));
   }catch(e){
     loading = false; clearWatchdog('products');
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
     box.innerHTML = '<div class="err">Gagal memuat produk: ' + esc(e.message || 'kesalahan tidak diketahui') + ' <button class="btn sm ghost" onclick="loadProducts(true)">↻ Coba lagi</button></div>';
   }
 }
-function setCacheNote(t){ const el = $('prodCacheNote'); if(el) el.textContent = t || ''; }
 
 /* ---------- boot ---------- */
 (async function boot(){
