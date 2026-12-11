@@ -114,6 +114,8 @@
     .card{padding:16px 14px}
   }
   @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+  /* Ronde 126: sembunyikan badge reCAPTCHA v3 (pola website ronde 96) */
+  .grecaptcha-badge{visibility:hidden!important}
 </style>
 </head>
 <body>
@@ -122,6 +124,7 @@
   <div class="head-right">
     <span class="who hidden" id="whoBox"><b id="whoName"></b><br><span id="whoUser" class="mono"></span></span>
     <button class="btn sm ghost hidden" id="logoutBtn" onclick="doLogout()" style="background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.3);color:#fff">🚪 Logout</button>
+    <button class="btn sm ghost hidden" id="logoutAllBtn" onclick="doLogoutAll()" style="background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.3);color:#fff">🔒 Keluar semua perangkat</button>
     <button class="theme-btn" id="themeBtn" onclick="toggleTheme()" title="Ganti tema">🌙</button>
   </div>
 </header>
@@ -141,7 +144,7 @@
       <div class="flex" style="margin-top:16px">
         <button class="btn" id="loginBtn" onclick="doLogin()">Masuk</button>
       </div>
-      <p class="muted" style="margin-top:12px">Belum punya akun? Hubungi owner dulu — akun dibuatkan setelah disetujui. Token sesi tersimpan di browser ini (30 hari).</p>
+      <p class="muted" style="margin-top:12px">Belum punya akun? Hubungi owner dulu — akun dibuatkan setelah disetujui. Token sesi tersimpan di browser ini (7 hari).</p>
     </div>
   </section>
 
@@ -510,14 +513,14 @@ function showLogin(infoMsg){
   clearWatchdog('products'); clearWatchdog('bot');
   $('loginView').classList.add('active');
   $('dashView').classList.remove('active');
-  hideEl($('whoBox')); hideEl($('logoutBtn'));
+  hideEl($('whoBox')); hideEl($('logoutBtn')); hideEl($('logoutAllBtn'));
   clearMsg($('loginErr'));
   if(infoMsg) setMsg($('loginInfo'), 'note', esc(infoMsg)); else clearMsg($('loginInfo'));
 }
 function showDash(){
   $('loginView').classList.remove('active');
   $('dashView').classList.add('active');
-  showEl($('whoBox')); showEl($('logoutBtn'));
+  showEl($('whoBox')); showEl($('logoutBtn')); showEl($('logoutAllBtn'));
 }
 
 /* ---------- tab dashboard (ronde 117) — pola panel admin ----------
@@ -690,6 +693,37 @@ async function loadTampilan(){
   if(ce2) setRCacheNote('tampilanCacheNote', blkCacheNoteText(ce2.savedAt, RCACHE_TTL_MS.bot));
 }
 
+/* ---------- reCAPTCHA v3 (ronde 126, pola website ronde 96) ----------
+ * Fail-open: site key kosong / script terblokir = token null, login
+ * tetap dikirim tanpa token dan server yang memutuskan (server juga
+ * fail-open bila secret belum diisi; bila secret sudah diisi dan token
+ * tidak ada, server menolak dengan pesan yang ditampilkan di layar). */
+let recaptchaSiteKey='',recaptchaLoaded=false;
+async function initRecaptcha(){
+  try{
+    const d=await api('/public/recaptcha/sitekey');
+    const key=String((d&&(d.siteKey||d.site_key))||'').trim();
+    if(!key) return;
+    recaptchaSiteKey=key;
+    if(recaptchaLoaded) return;
+    recaptchaLoaded=true;
+    const s=document.createElement('script');
+    s.src='https://www.google.com/recaptcha/api.js?render='+encodeURIComponent(key);
+    s.async=true; s.defer=true;
+    document.head.appendChild(s);
+  }catch(e){ /* site key tidak bisa dimuat — login jalan tanpa token */ }
+}
+async function recaptchaToken(action){
+  if(!recaptchaSiteKey) return null;
+  try{
+    for(let i=0;i<20&&typeof grecaptcha==='undefined';i++) await new Promise(r=>setTimeout(r,100));
+    if(typeof grecaptcha==='undefined') return null;
+    await new Promise(res=>grecaptcha.ready(res));
+    const t=await grecaptcha.execute(recaptchaSiteKey,{action:action});
+    return t||null;
+  }catch(e){ return null; }
+}
+
 /* ---------- login / logout ---------- */
 async function doLogin(){
   const username = $('loginUsername').value.trim();
@@ -699,7 +733,10 @@ async function doLogin(){
   btn.disabled = true; btn.textContent = '⏳ Masuk…';
   clearMsg($('loginErr')); clearMsg($('loginInfo'));
   try{
-    const r = await api('/reseller/login', { method:'POST', body: JSON.stringify({ username: username, password: password }) });
+    const rcToken = await recaptchaToken('reseller-login');
+    const body = { username: username, password: password };
+    if(rcToken) body.recaptchaToken = rcToken;
+    const r = await api('/reseller/login', { method:'POST', body: JSON.stringify(body) });
     if(!r || !r.token) throw new Error('Server tidak mengembalikan token sesi.');
     saveToken(r.token);
     $('loginPassword').value = '';
@@ -717,6 +754,18 @@ async function doLogout(){
   clearToken();
   showLogin('Kamu sudah logout.');
   toast('Logout berhasil.');
+}
+/* Ronde 126 (M1): cabut SEMUA sesi reseller ini di semua perangkat. */
+async function doLogoutAll(){
+  try{ await api('/reseller/sessions', { method:'DELETE' }); }
+  catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    toast('Gagal mengeluarkan semua perangkat: ' + (e.message || 'kesalahan tidak diketahui'));
+    return;
+  }
+  clearToken();
+  showLogin('Semua sesi reseller sudah dikeluarkan.');
+  toast('Semua perangkat sudah dikeluarkan.');
 }
 /* 401 di mana pun sesudah login -> kembali ke layar login (kontrak). */
 function backToLogin(msg){
@@ -1270,6 +1319,7 @@ async function loadProducts(force){
 
 /* ---------- boot ---------- */
 (async function boot(){
+  initRecaptcha();
   if(!resellerToken){ showLogin(); return; }
   // Token ada -> validasi ke /me; 401 -> login (pesan jelas), gagal lain
   // -> tetap tampilkan login dengan catatan (jangan blank).
