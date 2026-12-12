@@ -693,47 +693,101 @@ async function loadTampilan(){
   if(ce2) setRCacheNote('tampilanCacheNote', blkCacheNoteText(ce2.savedAt, RCACHE_TTL_MS.bot));
 }
 
-/* ---------- reCAPTCHA v3 (ronde 126, pola website ronde 96) ----------
- * Fail-open: site key kosong / script terblokir = token null, login
- * tetap dikirim tanpa token dan server yang memutuskan (server juga
- * fail-open bila secret belum diisi; bila secret sudah diisi dan token
- * tidak ada, server menolak dengan pesan yang ditampilkan di layar). */
-let recaptchaSiteKey='',recaptchaLoaded=false;
-async function initRecaptcha(){
-  try{
-    const d=await api('/public/recaptcha/sitekey');
-    const key=String((d&&(d.siteKey||d.site_key))||'').trim();
-    if(!key) return;
-    recaptchaSiteKey=key;
-    if(recaptchaLoaded) return;
-    recaptchaLoaded=true;
-    const s=document.createElement('script');
-    s.src='https://www.google.com/recaptcha/api.js?render='+encodeURIComponent(key);
-    s.async=true; s.defer=true;
+/* ---------- reCAPTCHA v3 (ronde 126; timing fix ronde 131) ----------
+ * Fail-open HANYA bila site key memang kosong (secret belum
+ * dikonfigurasi di server): login lanjut tanpa token, server yang
+ * memutuskan. Bila site key ADA, submit login WAJIB menunggu token
+ * siap (init + script + execute) — di koneksi lambat itu bisa belasan
+ * detik; mengirim tanpa token pasti ditolak server ("Verifikasi
+ * keamanan wajib diisi", kejadian 12 Des 09:40 WIB di 44 KB/s).
+ * Bila verifikasi benar-benar gagal dimuat, login TIDAK dikirim dan
+ * user melihat pesan jelas, bukan penolakan server yang membingungkan. */
+let recaptchaSiteKey = null; // null = belum tahu; '' = tidak dikonfigurasi (fail-open); string = site key
+let recaptchaInitPromise = null;
+let recaptchaScriptPromise = null;
+function recaptchaTimeout(promise, ms){
+  return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('recaptcha-timeout')), ms))]);
+}
+function initRecaptcha(){
+  if(recaptchaInitPromise) return recaptchaInitPromise;
+  recaptchaInitPromise = (async () => {
+    const d = await recaptchaTimeout(api('/public/recaptcha/sitekey'), 15000);
+    recaptchaSiteKey = String((d && (d.siteKey || d.site_key)) || '').trim();
+    if(recaptchaSiteKey) loadRecaptchaScript();
+    return recaptchaSiteKey;
+  })();
+  // Init gagal (jaringan) bukan vonis permanen: reset supaya percobaan
+  // berikutnya mencoba lagi, bukan memakai kegagalan lama.
+  recaptchaInitPromise.catch(() => { recaptchaInitPromise = null; });
+  return recaptchaInitPromise;
+}
+function loadRecaptchaScript(){
+  if(recaptchaScriptPromise) return recaptchaScriptPromise;
+  recaptchaScriptPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://www.google.com/recaptcha/api.js?render=' + encodeURIComponent(recaptchaSiteKey);
+    s.async = true; s.defer = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error('recaptcha-script-gagal'));
     document.head.appendChild(s);
-  }catch(e){ /* site key tidak bisa dimuat — login jalan tanpa token */ }
+  });
+  recaptchaScriptPromise.catch(() => { recaptchaScriptPromise = null; });
+  return recaptchaScriptPromise;
+}
+async function recaptchaReady(){
+  // api.js adalah loader: objek grecaptcha bisa muncul sebelum siap
+  // execute, jadi tunggu kemunculannya lalu ready().
+  const deadline = Date.now() + 15000;
+  while(typeof grecaptcha === 'undefined'){
+    if(Date.now() > deadline) throw new Error('recaptcha-timeout');
+    await new Promise(r => setTimeout(r, 100));
+  }
+  await recaptchaTimeout(new Promise(res => grecaptcha.ready(res)), Math.max(1000, deadline - Date.now()));
 }
 async function recaptchaToken(action){
-  if(!recaptchaSiteKey) return null;
-  try{
-    for(let i=0;i<20&&typeof grecaptcha==='undefined';i++) await new Promise(r=>setTimeout(r,100));
-    if(typeof grecaptcha==='undefined') return null;
-    await new Promise(res=>grecaptcha.ready(res));
-    const t=await grecaptcha.execute(recaptchaSiteKey,{action:action});
-    return t||null;
-  }catch(e){ return null; }
+  // null HANYA untuk fail-open (site key kosong). Kegagalan memuat
+  // verifikasi melempar Error('RECAPTCHA_GAGAL') — pemanggil wajib
+  // membatalkan kiriman, bukan mengirim tanpa token.
+  let key;
+  try{ key = await initRecaptcha(); }
+  catch(e){
+    // Satu kali retry: kegagalan pertama bisa jadi jaringan sesaat.
+    try{ key = await initRecaptcha(); }
+    catch(e2){ throw new Error('RECAPTCHA_GAGAL'); }
+  }
+  if(!key) return null;
+  for(let attempt = 0; attempt < 2; attempt++){
+    try{
+      await recaptchaTimeout(loadRecaptchaScript(), 15000);
+      await recaptchaReady();
+      const t = await recaptchaTimeout(grecaptcha.execute(key, { action: action }), 10000);
+      if(t) return t;
+      // token kosong = gagal, coba sekali lagi
+    }catch(e){ /* gagal dimuat/execute — coba sekali lagi */ }
+  }
+  throw new Error('RECAPTCHA_GAGAL');
 }
 
 /* ---------- login / logout ---------- */
 async function doLogin(){
+  const btn = $('loginBtn');
+  if(btn.disabled) return; // Enter berulang saat menunggu tidak boleh dobel kirim
   const username = $('loginUsername').value.trim();
   const password = $('loginPassword').value;
   if(!username || !password){ setMsg($('loginErr'), 'err', 'Isi username dan password dulu.'); return; }
-  const btn = $('loginBtn');
-  btn.disabled = true; btn.textContent = '⏳ Masuk…';
+  btn.disabled = true; btn.textContent = '⏳ Memuat verifikasi…';
   clearMsg($('loginErr')); clearMsg($('loginInfo'));
   try{
-    const rcToken = await recaptchaToken('reseller-login');
+    let rcToken;
+    try{
+      rcToken = await recaptchaToken('reseller-login');
+    }catch(e){
+      // Verifikasi tidak termuat: JANGAN kirim tanpa token (pasti
+      // ditolak server) — jelaskan ke user supaya menunggu/mencoba lagi.
+      setMsg($('loginErr'), 'err', 'Verifikasi keamanan gagal dimuat — koneksi mungkin lambat. Periksa koneksi, tunggu sebentar, lalu coba lagi.');
+      return;
+    }
+    btn.textContent = '⏳ Masuk…';
     const body = { username: username, password: password };
     if(rcToken) body.recaptchaToken = rcToken;
     const r = await api('/reseller/login', { method:'POST', body: JSON.stringify(body) });
