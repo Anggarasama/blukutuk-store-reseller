@@ -3,6 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Ronde 135: hangatkan koneksi ke Google sejak HTML tiba, supaya
+     unduhan reCAPTCHA di koneksi sangat lambat tidak membayar
+     DNS+TLS sesudah tombol Masuk diketuk. -->
+<link rel="preconnect" href="https://www.google.com" crossorigin>
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="dns-prefetch" href="https://www.google.com">
+<link rel="dns-prefetch" href="https://www.gstatic.com">
 <title>Panel Reseller — Blukutuk³ Store</title>
 <style>
   :root{
@@ -141,6 +148,14 @@
       <input id="loginUsername" type="text" placeholder="username reseller" autocomplete="username" autocapitalize="off" spellcheck="false">
       <label>Password</label>
       <input id="loginPassword" type="password" placeholder="password" autocomplete="current-password" onkeydown="if(event.key==='Enter') doLogin()">
+      <!-- Ronde 135: tantangan hitung cadangan, hanya tampil bila
+           reCAPTCHA belum termuat di koneksi sangat lambat. -->
+      <div id="fallbackBox" class="note hidden">
+        <b>Verifikasi cadangan</b><br>
+        Koneksi lagi lambat, jadi pakai hitungan sederhana ini dulu ya Kak.
+        <label id="fallbackQuestion" style="margin-top:8px">…</label>
+        <input id="fallbackAnswer" type="number" inputmode="numeric" placeholder="Jawaban" autocomplete="off" onkeydown="if(event.key==='Enter') doLogin()">
+      </div>
       <div class="flex" style="margin-top:16px">
         <button class="btn" id="loginBtn" onclick="doLogin()">Masuk</button>
       </div>
@@ -693,116 +708,349 @@ async function loadTampilan(){
   if(ce2) setRCacheNote('tampilanCacheNote', blkCacheNoteText(ce2.savedAt, RCACHE_TTL_MS.bot));
 }
 
-/* ---------- reCAPTCHA v3 (ronde 126; timing fix ronde 131) ----------
- * Fail-open HANYA bila site key memang kosong (secret belum
- * dikonfigurasi di server): login lanjut tanpa token, server yang
- * memutuskan. Bila site key ADA, submit login WAJIB menunggu token
- * siap (init + script + execute) — di koneksi lambat itu bisa belasan
- * detik; mengirim tanpa token pasti ditolak server ("Verifikasi
- * keamanan wajib diisi", kejadian 12 Des 09:40 WIB di 44 KB/s).
- * Bila verifikasi benar-benar gagal dimuat, login TIDAK dikirim dan
- * user melihat pesan jelas, bukan penolakan server yang membingungkan. */
-let recaptchaSiteKey = null; // null = belum tahu; '' = tidak dikonfigurasi (fail-open); string = site key
+/* ---------- reCAPTCHA v3 (ronde 126; timing 131; koneksi lambat 135) ----------
+ * Fail-open HANYA bila server BARU SAJA mengonfirmasi site key kosong
+ * (secret belum dikonfigurasi): login lanjut tanpa token, server yang
+ * memutuskan. Bila site key ADA (termasuk dari cache kunjungan lalu),
+ * submit login WAJIB menunggu token siap — tidak pernah mengirim tanpa
+ * token dan tidak pernah fail-open diam-diam karena jaringan lambat.
+ *
+ * Ronde 135 (kejadian 13 Des 13:29 WIB, 8,46 KB/s, sudah menunggu
+ * ~30 detik tetap gagal): timeout ronde 131 (15+15+15+10 detik, dan
+ * script yang lambat dianggap gagal lalu dimuat ulang dari nol)
+ * membuang progres unduhan di koneksi sangat lambat. Sekarang:
+ *  - site key publik di-cache di localStorage: kunjungan berikutnya
+ *    script Google langsung dimuat paralel sejak boot, tanpa menunggu
+ *    fetch sitekey; fetch segar tetap jalan untuk validasi/rotasi.
+ *  - script yang sedang mengunduh TIDAK pernah dibatalkan/diunduh
+ *    ulang karena timeout — satu unduhan diteruskan sampai selesai;
+ *    retry hanya bila benar-benar error, dengan backoff di latar.
+ *  - submit menunggu reCAPTCHA paling lama sampai ~25 detik sejak
+ *    halaman dibuka (maks 20 detik sesudah ketuk) dengan progres
+ *    terlihat; sesudah itu beralih ke tantangan hitung cadangan dari
+ *    server (sekali pakai, kedaluwarsa 3 menit, throttle server lebih
+ *    ketat) supaya login terasa selesai <=~30 detik di ~8 KB/s.
+ * Rate limit, lockout, dan aturan password ronde 126 tidak berubah. */
+const RECAPTCHA_SITEKEY_CACHE_KEY = 'blukutuk_recaptcha_sitekey';
+const RECAPTCHA_PAGE_OPENED_AT = Date.now();
+const RECAPTCHA_FALLBACK_AFTER_MS = 25000; // dari halaman dibuka
+const RECAPTCHA_SUBMIT_WAIT_MS = 20000; // maks menunggu sesudah tombol diketuk
+const RECAPTCHA_CHALLENGE_SHOW_AFTER_MS = 15000; // soal cadangan tampil proaktif
+let recaptchaSiteKey = null; // kunci efektif: null=belum tahu, ''=server konfirmasi kosong, string=site key
+let recaptchaFreshSiteKey = null; // hasil fetch segar sesi ini: null=belum, ''=kosong, string=site key
 let recaptchaInitPromise = null;
 let recaptchaScriptPromise = null;
+let recaptchaScriptKey = '';
+let recaptchaScriptLoaded = false;
+let recaptchaInitRetryTimer = null;
+let recaptchaScriptRetryTimer = null;
+let recaptchaInitFailures = 0;
+let recaptchaScriptFailures = 0;
+let recaptchaChallengeTimer = null;
+let fallbackChallenge = null; // {id, question, expiresAt} dari server
 function recaptchaTimeout(promise, ms){
   return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('recaptcha-timeout')), ms))]);
 }
+function recaptchaSleep(ms){ return new Promise(r => setTimeout(r, ms)); }
+function recaptchaReadCachedSiteKey(){
+  try{
+    const k = String(localStorage.getItem(RECAPTCHA_SITEKEY_CACHE_KEY) || '').trim();
+    if(/^[A-Za-z0-9_-]{20,}$/.test(k)) return k;
+    if(k) localStorage.removeItem(RECAPTCHA_SITEKEY_CACHE_KEY);
+  }catch(e){ /* localStorage tidak tersedia — jalan tanpa cache */ }
+  return '';
+}
+function recaptchaStoreSiteKey(k){
+  try{
+    if(k) localStorage.setItem(RECAPTCHA_SITEKEY_CACHE_KEY, k);
+    else localStorage.removeItem(RECAPTCHA_SITEKEY_CACHE_KEY);
+  }catch(e){ /* abaikan: cache hanya optimasi */ }
+}
+function recaptchaBackoffMs(failures){
+  return Math.min(60000, 3000 * Math.pow(2, Math.min(4, Math.max(0, failures - 1))));
+}
 function initRecaptcha(){
+  if(!recaptchaChallengeTimer){
+    // Soal cadangan ditampilkan proaktif bila reCAPTCHA belum siap
+    // 15 detik sejak halaman dibuka, supaya user bisa mengisi sambil
+    // menunggu — bukan baru mulai sesudah tombol Masuk diketuk.
+    recaptchaChallengeTimer = setTimeout(() => {
+      if(recaptchaSiteKey && !recaptchaScriptLoaded
+        && !(typeof resellerToken !== 'undefined' && resellerToken)){
+        ensureFallbackChallenge(true).catch(() => {});
+      }
+    }, RECAPTCHA_CHALLENGE_SHOW_AFTER_MS);
+  }
   if(recaptchaInitPromise) return recaptchaInitPromise;
+  // Cache dulu, sinkron: script mulai mengunduh SEKARANG, paralel
+  // dengan fetch validasi di bawah — bukan sesudahnya.
+  if(!recaptchaSiteKey){
+    const cached = recaptchaReadCachedSiteKey();
+    if(cached){ recaptchaSiteKey = cached; loadRecaptchaScript(); }
+  }
   recaptchaInitPromise = (async () => {
-    const d = await recaptchaTimeout(api('/public/recaptcha/sitekey'), 15000);
-    recaptchaSiteKey = String((d && (d.siteKey || d.site_key)) || '').trim();
-    if(recaptchaSiteKey) loadRecaptchaScript();
+    const d = await recaptchaTimeout(api('/public/recaptcha/sitekey'), 30000);
+    const fresh = String((d && (d.siteKey || d.site_key)) || '').trim();
+    recaptchaFreshSiteKey = fresh;
+    recaptchaInitFailures = 0;
+    recaptchaStoreSiteKey(fresh);
+    if(fresh){
+      recaptchaSiteKey = fresh;
+      loadRecaptchaScript(); // no-op bila script kunci ini sudah jalan/selesai
+    }else if(!recaptchaScriptLoaded){
+      // Server mengonfirmasi reCAPTCHA tidak dikonfigurasi. Bila script
+      // cache sudah terlanjur siap, token tetap boleh dipakai; bila
+      // belum, ini satu-satunya jalur fail-open (seperti ronde 126).
+      recaptchaSiteKey = '';
+    }
     return recaptchaSiteKey;
   })();
-  // Init gagal (jaringan) bukan vonis permanen: reset supaya percobaan
-  // berikutnya mencoba lagi, bukan memakai kegagalan lama.
-  recaptchaInitPromise.catch(() => { recaptchaInitPromise = null; });
+  recaptchaInitPromise.catch(() => {
+    recaptchaInitPromise = null;
+    recaptchaInitFailures++;
+    // Retry di latar dengan backoff: kegagalan fetch sesaat di koneksi
+    // lambat bukan vonis permanen, dan submit berikutnya tidak mulai
+    // dari nol. Berhenti menjadwalkan sesudah login (sesi sudah ada).
+    if(!recaptchaInitRetryTimer && !(typeof resellerToken !== 'undefined' && resellerToken)){
+      recaptchaInitRetryTimer = setTimeout(() => {
+        recaptchaInitRetryTimer = null;
+        initRecaptcha();
+      }, recaptchaBackoffMs(recaptchaInitFailures));
+    }
+  });
   return recaptchaInitPromise;
 }
 function loadRecaptchaScript(){
-  if(recaptchaScriptPromise) return recaptchaScriptPromise;
+  const key = recaptchaSiteKey;
+  if(!key) return Promise.resolve();
+  if(recaptchaScriptPromise && recaptchaScriptKey === key) return recaptchaScriptPromise;
+  recaptchaScriptKey = key;
+  recaptchaScriptLoaded = false;
   recaptchaScriptPromise = new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = 'https://www.google.com/recaptcha/api.js?render=' + encodeURIComponent(recaptchaSiteKey);
-    s.async = true; s.defer = true;
-    s.onload = () => resolve();
+    s.src = 'https://www.google.com/recaptcha/api.js?render=' + encodeURIComponent(key);
+    s.async = true;
+    try{ s.fetchPriority = 'high'; }catch(e){ /* browser lama */ }
+    s.onload = () => { recaptchaScriptLoaded = true; recaptchaScriptFailures = 0; resolve(); };
     s.onerror = () => reject(new Error('recaptcha-script-gagal'));
     document.head.appendChild(s);
   });
-  recaptchaScriptPromise.catch(() => { recaptchaScriptPromise = null; });
+  recaptchaScriptPromise.catch(() => {
+    // Hanya error NYATA yang memicu muat ulang (dengan backoff, di
+    // latar). Script yang lambat tapi masih mengunduh tidak disentuh.
+    if(recaptchaScriptKey === key) recaptchaScriptPromise = null;
+    recaptchaScriptFailures++;
+    if(!recaptchaScriptRetryTimer && !(typeof resellerToken !== 'undefined' && resellerToken)){
+      recaptchaScriptRetryTimer = setTimeout(() => {
+        recaptchaScriptRetryTimer = null;
+        if(recaptchaSiteKey) loadRecaptchaScript();
+      }, recaptchaBackoffMs(recaptchaScriptFailures));
+    }
+  });
   return recaptchaScriptPromise;
 }
-async function recaptchaReady(){
+async function recaptchaReady(deadline){
   // api.js adalah loader: objek grecaptcha bisa muncul sebelum siap
-  // execute, jadi tunggu kemunculannya lalu ready().
-  const deadline = Date.now() + 15000;
-  while(typeof grecaptcha === 'undefined'){
-    if(Date.now() > deadline) throw new Error('recaptcha-timeout');
-    await new Promise(r => setTimeout(r, 100));
+  // execute, jadi tunggu kemunculannya lalu ready() — sampai deadline
+  // submit, bukan 15 detik.
+  while(typeof grecaptcha === 'undefined' || !grecaptcha || typeof grecaptcha.ready !== 'function'){
+    if(Date.now() >= deadline) throw new Error('recaptcha-timeout');
+    await recaptchaSleep(100);
   }
-  await recaptchaTimeout(new Promise(res => grecaptcha.ready(res)), Math.max(1000, deadline - Date.now()));
+  await recaptchaTimeout(
+    new Promise(res => grecaptcha.ready(res)),
+    Math.max(1000, deadline - Date.now())
+  );
 }
-async function recaptchaToken(action){
-  // null HANYA untuk fail-open (site key kosong). Kegagalan memuat
-  // verifikasi melempar Error('RECAPTCHA_GAGAL') — pemanggil wajib
-  // membatalkan kiriman, bukan mengirim tanpa token.
-  let key;
-  try{ key = await initRecaptcha(); }
-  catch(e){
-    // Satu kali retry: kegagalan pertama bisa jadi jaringan sesaat.
-    try{ key = await initRecaptcha(); }
-    catch(e2){ throw new Error('RECAPTCHA_GAGAL'); }
-  }
-  if(!key) return null;
-  for(let attempt = 0; attempt < 2; attempt++){
+async function recaptchaToken(action, waitMs){
+  // null HANYA untuk fail-open terkonfirmasi server (site key kosong).
+  // Kegagalan memuat verifikasi sesudah jendela penuh melempar
+  // Error('RECAPTCHA_GAGAL') — pemanggil wajib membatalkan kiriman.
+  const deadline = Date.now() + Math.max(1000, Number(waitMs) || RECAPTCHA_SUBMIT_WAIT_MS);
+  let executeAttempts = 0;
+  initRecaptcha();
+  while(Date.now() < deadline){
+    if(recaptchaFreshSiteKey === '' && !recaptchaScriptLoaded) return null;
+    const key = recaptchaSiteKey;
+    if(!key){
+      // Sitekey belum diketahui (tanpa cache + fetch lambat): tunggu
+      // init yang sedang jalan / retry latar, jangan menyerah cepat.
+      try{ await recaptchaTimeout(initRecaptcha(), Math.max(1000, deadline - Date.now())); }
+      catch(e){ await recaptchaSleep(Math.min(1000, Math.max(0, deadline - Date.now()))); }
+      continue;
+    }
     try{
-      await recaptchaTimeout(loadRecaptchaScript(), 15000);
-      await recaptchaReady();
-      const t = await recaptchaTimeout(grecaptcha.execute(key, { action: action }), 10000);
+      // Tunggu unduhan yang SAMA sampai deadline; timeout di sini tidak
+      // membatalkan script — klik berikutnya meneruskan unduhan ini.
+      await recaptchaTimeout(loadRecaptchaScript(), Math.max(1000, deadline - Date.now()));
+    }catch(e){
+      if(e && e.message === 'recaptcha-script-gagal'){
+        // Error nyata: retry latar sudah dijadwalkan; tunggu sebentar
+        // lalu coba lagi selama jendela submit masih terbuka.
+        await recaptchaSleep(Math.min(3000, Math.max(0, deadline - Date.now())));
+        continue;
+      }
+      break; // deadline habis saat script masih mengunduh
+    }
+    if(recaptchaFreshSiteKey === '' && !recaptchaScriptLoaded) return null;
+    if(recaptchaSiteKey !== key) continue; // rotasi kunci: muat script kunci baru
+    try{
+      await recaptchaReady(deadline);
+      executeAttempts++;
+      const t = await recaptchaTimeout(
+        grecaptcha.execute(key, { action: action }),
+        Math.min(45000, Math.max(1000, deadline - Date.now()))
+      );
       if(t) return t;
-      // token kosong = gagal, coba sekali lagi
-    }catch(e){ /* gagal dimuat/execute — coba sekali lagi */ }
+      throw new Error('recaptcha-token-kosong');
+    }catch(e){
+      if(Date.now() >= deadline) break;
+      if(executeAttempts >= 3) break;
+      await recaptchaSleep(Math.min(1500, Math.max(0, deadline - Date.now())));
+    }
   }
   throw new Error('RECAPTCHA_GAGAL');
+}
+
+/* ---------- tantangan hitung cadangan (ronde 135) ---------- */
+let fallbackChallengePromise = null;
+function fallbackAnswerValue(){
+  const el = $('fallbackAnswer');
+  return el ? String(el.value || '').trim() : '';
+}
+function showFallbackChallenge(){
+  if(!fallbackChallenge) return;
+  const box = $('fallbackBox'), q = $('fallbackQuestion');
+  if(q) q.textContent = 'Berapa hasil ' + fallbackChallenge.question;
+  if(box) box.classList.remove('hidden');
+}
+function clearFallbackChallenge(){
+  fallbackChallenge = null;
+  const box = $('fallbackBox'), ans = $('fallbackAnswer');
+  if(ans) ans.value = '';
+  if(box) box.classList.add('hidden');
+}
+async function ensureFallbackChallenge(show){
+  if(fallbackChallenge && fallbackChallenge.expiresAt > Date.now() + 5000){
+    if(show) showFallbackChallenge();
+    return fallbackChallenge;
+  }
+  if(fallbackChallengePromise) return fallbackChallengePromise;
+  fallbackChallengePromise = (async () => {
+    const usernameEl = $('loginUsername');
+    const r = await api('/public/reseller-login-challenge', {
+      method: 'POST',
+      body: JSON.stringify({ username: usernameEl ? usernameEl.value.trim() : '' })
+    });
+    if(!r || r.required === false){
+      // Server mengonfirmasi reCAPTCHA tidak dikonfigurasi: jalur
+      // normal fail-open ronde 126, tidak perlu soal cadangan.
+      recaptchaFreshSiteKey = '';
+      if(!recaptchaScriptLoaded) recaptchaSiteKey = '';
+      clearFallbackChallenge();
+      return null;
+    }
+    fallbackChallenge = {
+      id: String(r.challengeId || ''),
+      question: String(r.question || ''),
+      expiresAt: Date.now() + Math.max(30, Number(r.expiresInSec) || 180) * 1000
+    };
+    if(show) showFallbackChallenge();
+    return fallbackChallenge;
+  })();
+  try{ return await fallbackChallengePromise; }
+  finally{ fallbackChallengePromise = null; }
 }
 
 /* ---------- login / logout ---------- */
 async function doLogin(){
   const btn = $('loginBtn');
-  if(btn.disabled) return; // Enter berulang saat menunggu tidak boleh dobel kirim
+  if(btn.disabled) return; // ketuk/Enter berulang saat menunggu tidak boleh dobel kirim
   const username = $('loginUsername').value.trim();
   const password = $('loginPassword').value;
   if(!username || !password){ setMsg($('loginErr'), 'err', 'Isi username dan password dulu.'); return; }
   btn.disabled = true; btn.textContent = '⏳ Memuat verifikasi…';
   clearMsg($('loginErr')); clearMsg($('loginInfo'));
-  try{
-    let rcToken;
-    try{
-      rcToken = await recaptchaToken('reseller-login');
-    }catch(e){
-      // Verifikasi tidak termuat: JANGAN kirim tanpa token (pasti
-      // ditolak server) — jelaskan ke user supaya menunggu/mencoba lagi.
-      setMsg($('loginErr'), 'err', 'Verifikasi keamanan gagal dimuat — koneksi mungkin lambat. Periksa koneksi, tunggu sebentar, lalu coba lagi.');
-      return;
+  const waitStartedAt = Date.now();
+  const progressTimer = setInterval(() => {
+    const secs = Math.floor((Date.now() - waitStartedAt) / 1000);
+    btn.textContent = '⏳ Memuat verifikasi… (' + secs + ' dtk)';
+    if(secs >= 3){
+      setMsg($('loginInfo'), 'note', '⏳ Memuat verifikasi keamanan… sudah ' + secs + ' detik. Koneksi lambat tidak apa-apa, sabar ya Kak — bila belum siap juga, verifikasi cadangan akan dipakai supaya tidak menunggu lama.');
     }
-    btn.textContent = '⏳ Masuk…';
+  }, 1000);
+  let usedFallback = false;
+  try{
+    let rcToken = null;
+    const answerReady = !!(fallbackChallenge && fallbackAnswerValue()
+      && fallbackChallenge.expiresAt > Date.now() + 5000);
+    if(answerReady && !recaptchaScriptLoaded
+      && Date.now() - RECAPTCHA_PAGE_OPENED_AT >= RECAPTCHA_CHALLENGE_SHOW_AFTER_MS){
+      // Soal cadangan sudah diisi proaktif dan reCAPTCHA belum siap:
+      // langsung pakai cadangan, jangan menunggu lagi.
+      usedFallback = true;
+    }else{
+      // Tunggu reCAPTCHA sampai batas cadangan: ~25 detik sejak halaman
+      // dibuka, atau maks 20 detik sesudah tombol diketuk.
+      const fallbackAt = Math.min(
+        RECAPTCHA_PAGE_OPENED_AT + RECAPTCHA_FALLBACK_AFTER_MS,
+        waitStartedAt + RECAPTCHA_SUBMIT_WAIT_MS
+      );
+      try{
+        rcToken = await recaptchaToken('reseller-login', Math.max(3000, fallbackAt - Date.now()));
+      }catch(e){
+        rcToken = null; // beralih ke cadangan di bawah, bukan error menakutkan
+      }
+      if(!rcToken && recaptchaFreshSiteKey !== ''){
+        usedFallback = true;
+      }
+    }
+    clearInterval(progressTimer);
     const body = { username: username, password: password };
+    if(usedFallback){
+      let ch = null;
+      try{ ch = await ensureFallbackChallenge(true); }catch(e){ ch = null; }
+      if(!ch && recaptchaFreshSiteKey === ''){
+        usedFallback = false; // server konfirmasi tanpa reCAPTCHA
+      }else if(!ch){
+        setMsg($('loginErr'), 'err', 'Verifikasi keamanan belum bisa dimuat — periksa koneksi, lalu coba lagi ya Kak.');
+        return;
+      }else if(!fallbackAnswerValue()){
+        showFallbackChallenge();
+        setMsg($('loginInfo'), 'note', 'Koneksi lagi lambat, jadi pakai verifikasi cadangan ya Kak: isi jawaban hitungan di bawah, lalu tekan Masuk lagi. Password kamu tetap tersimpan di kolomnya.');
+        const ans = $('fallbackAnswer');
+        if(ans && ans.focus) ans.focus();
+        return;
+      }else{
+        body.fallbackChallengeId = ch.id;
+        body.fallbackAnswer = Number(fallbackAnswerValue());
+      }
+    }
     if(rcToken) body.recaptchaToken = rcToken;
+    clearMsg($('loginInfo'));
+    btn.textContent = '⏳ Masuk…';
     const r = await api('/reseller/login', { method:'POST', body: JSON.stringify(body) });
     if(!r || !r.token) throw new Error('Server tidak mengembalikan token sesi.');
+    clearFallbackChallenge();
     saveToken(r.token);
     $('loginPassword').value = '';
     toast('Login berhasil. Selamat datang, ' + (r.reseller && r.reseller.name ? r.reseller.name : username) + '!');
     await enterDashboard();
   }catch(e){
-    if(e && e.message==='UNAUTHORIZED') setMsg($('loginErr'), 'err', 'Username atau password salah.');
-    else setMsg($('loginErr'), 'err', 'Gagal login: ' + esc(e.message || 'kesalahan tidak diketahui'));
+    if(usedFallback) clearFallbackChallenge(); // soal sekali pakai: sudah terkonsumsi
+    if(e && e.message==='UNAUTHORIZED'){
+      setMsg($('loginErr'), 'err', 'Username atau password salah.');
+      if(usedFallback && !recaptchaScriptLoaded) ensureFallbackChallenge(true).catch(() => {});
+    }else if(e && /hitungan|kedaluwarsa/i.test(e.message || '')){
+      setMsg($('loginErr'), 'err', 'Jawaban hitungan salah atau sudah kedaluwarsa — isi soal baru ya Kak.');
+      ensureFallbackChallenge(true).catch(() => {});
+    }else setMsg($('loginErr'), 'err', 'Gagal login: ' + esc(e.message || 'kesalahan tidak diketahui'));
   }finally{
+    clearInterval(progressTimer);
     btn.disabled = false; btn.textContent = 'Masuk';
   }
 }
+
 async function doLogout(){
   try{ await api('/reseller/logout', { method:'POST' }); }catch(e){ /* sesi sudah mati di server — tetap logout lokal */ }
   clearToken();
