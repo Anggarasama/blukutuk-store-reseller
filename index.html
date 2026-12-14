@@ -1350,12 +1350,14 @@ async function clearBanner(){
 /* ---------- (1)+(2) produk & margin ---------- */
 function variantHtml(p, v){
   const margin = Number(v.margin_rp || 0);
-  const resellerPrice = Number(v.reseller_price !== undefined && v.reseller_price !== null ? v.reseller_price : (Number(v.price||0) + margin));
+  const discount = Number(v.discount_percent || 0);
+  const discountedBase = Number(v.discounted_base !== undefined && v.discounted_base !== null ? v.discounted_base : Number(v.price||0));
+  const resellerPrice = Number(v.reseller_price !== undefined && v.reseller_price !== null ? v.reseller_price : (discountedBase + margin));
   return '<div class="variant" id="var-' + v.id + '">'
     + '<div class="flex"><b>' + esc(v.name) + '</b><span class="badge blue">' + rupiah(v.price) + '</span></div>'
     + '<div class="row" style="align-items:end">'
     + '<div><label>Margin (Rp)</label><input type="number" id="margin-' + v.id + '" min="0" step="1" value="' + margin + '" oninput="marginPreview(' + v.id + ',' + Number(v.price||0) + ')"></div>'
-    + '<div><label>Harga reseller</label><div class="price-preview" id="marginPreview-' + v.id + '">Harga Blukutuk ' + rupiah(v.price) + ' + margin ' + rupiah(margin) + ' = <b>' + rupiah(resellerPrice) + '</b></div></div>'
+    + '<div><label>Harga reseller</label><div class="price-preview" id="marginPreview-' + v.id + '" data-discount="' + discount + '">Harga dasar ' + (discount > 0 && discountedBase < Number(v.price||0) ? '<s>' + rupiah(v.price) + '</s> <b>' + rupiah(discountedBase) + '</b> (diskon ' + discount + '% untukmu)' : rupiah(v.price)) + ' + margin ' + rupiah(margin) + ' = <b>' + rupiah(resellerPrice) + '</b></div></div>'
     + '</div>'
     + '<div class="flex"><button class="btn sm" id="marginBtn-' + v.id + '" onclick="saveMargin(' + v.id + ',' + Number(v.price||0) + ')">💾 Simpan Margin</button><span class="muted" id="marginMsg-' + v.id + '"></span></div>'
     + '</div>';
@@ -1365,7 +1367,10 @@ function marginPreview(vid, basePrice){
   const prev = $('marginPreview-' + vid);
   if(!input || !prev) return;
   const m = Math.max(0, Math.floor(Number(input.value) || 0));
-  prev.innerHTML = 'Harga Blukutuk ' + rupiah(basePrice) + ' + margin ' + rupiah(m) + ' = <b>' + rupiah(basePrice + m) + '</b>';
+  const discount = Number(prev.getAttribute('data-discount') || 0);
+  const discountedBase = discount > 0 ? Math.floor(basePrice * (100 - discount) / 100) : basePrice;
+  const price = discountedBase + m;
+  prev.innerHTML = 'Harga dasar ' + (discount > 0 && discountedBase < basePrice ? '<s>' + rupiah(basePrice) + '</s> <b>' + rupiah(discountedBase) + '</b> (diskon ' + discount + '% untukmu)' : rupiah(basePrice)) + ' + margin ' + rupiah(m) + ' = <b>' + rupiah(price) + '</b>';
 }
 async function saveMargin(vid, basePrice){
   const input = $('margin-' + vid);
