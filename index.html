@@ -1551,6 +1551,7 @@ function productHtml(p){
     + '<div class="flex">'
     + '<label class="switch" title="Tampilkan produk ini di bot reseller"><input type="checkbox" id="prodToggle-' + p.id + '" ' + (p.enabled ? 'checked' : '') + ' onchange="toggleProduct(' + p.id + ', this.checked)"><span class="slider"></span></label>'
     + '<div style="flex:1;min-width:0"><b>' + esc(p.name) + '</b><br><span class="muted" style="font-size:13px">Grup katalog: ' + esc(p.app || '-') + '</span></div>'
+    + (Number(p.maintenance || 0) === 1 ? '<span class="badge bad">🔴 MAINTENANCE</span>' : '')
     + '<span class="badge ' + (p.enabled ? 'ok' : 'warn') + '" id="prodBadge-' + p.id + '">' + (p.enabled ? 'Aktif di botmu' : 'Nonaktif') + '</span>'
     + '</div>'
     + '<div id="prodVariants-' + p.id + '">' + (variants || '<p class="muted">Tidak ada varian aktif.</p>') + '</div>'
