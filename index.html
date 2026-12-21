@@ -291,6 +291,11 @@
       <div id="wdHistory"><p class="muted">⏳ Memuat…</p></div>
     </div>
     <div class="card">
+      <h2>🧾 Penyesuaian Saldo oleh Owner</h2>
+      <p class="muted">Saldo dompetmu bisa disesuaikan owner, mis. untuk refund manual. Setiap penyesuaian tercatat di sini beserta alasannya.</p>
+      <div id="adjustHistory"><p class="muted">⏳ Memuat…</p></div>
+    </div>
+    <div class="card">
       <h2>📈 Riwayat Margin</h2>
       <p class="muted">Margin masuk dompet saat order dibayar. Bila order di-refund, margin ditarik balik.</p>
       <div id="marginHistory"><p class="muted">⏳ Memuat…</p></div>
@@ -582,6 +587,16 @@ function renderWalletBox(d){
         ? '<button class="btn sm ghost" onclick="cancelWithdrawal(' + Number(w.id) + ')">Batalkan</button>' : '';
       return '<tr><td>' + esc(fmtWib(w.requested_at)) + ' WIB</td><td>' + rupiah(w.amount) + '</td><td>' + esc(w.method) + '<br><span class="mono">' + esc(w.account_number) + '</span> (' + esc(w.account_name) + ')</td><td>' + wdStatusBadge(w.status) + est + '</td><td>' + cancel + '</td></tr>';
     }).join('') + '</table>';
+  }
+  var ah = $('adjustHistory');
+  if(ah){
+    var adjs = d.adjustments || [];
+    if(!adjs.length){ ah.innerHTML = '<p class="muted">Belum ada penyesuaian saldo.</p>'; }
+    else{
+      ah.innerHTML = '<table><tr><th>Tanggal</th><th>Nominal</th><th>Saldo Sesudah</th><th>Catatan</th></tr>' + adjs.map(function(a){
+        return '<tr><td>' + esc(fmtWib(a.created_at)) + ' WIB</td><td>' + (Number(a.amount) >= 0 ? '+' : '−') + rupiah(Math.abs(Number(a.amount) || 0)) + '</td><td>' + rupiah(a.balance_after) + '</td><td>' + esc(a.note || '-') + '</td></tr>';
+      }).join('') + '</table>';
+    }
   }
   var mh = $('marginHistory');
   var margins = d.margins || [];
