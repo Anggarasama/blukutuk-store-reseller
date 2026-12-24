@@ -104,6 +104,13 @@
   .variant .flex{margin-top:8px}
   .variant input[type="number"]{max-width:170px;text-align:right;font-weight:700}
   .price-preview{font-size:14px;color:var(--muted)}
+  .variant select{max-width:190px}
+  .variant input:disabled,.variant select:disabled{opacity:.55}
+  .auto-margin{border:1.5px dashed var(--border);border-radius:14px;padding:12px;margin:8px 0 4px;background:var(--surface-2)}
+  .auto-margin .flex{margin-top:4px}
+  .auto-margin select{max-width:190px}
+  .auto-margin input[type="number"]{max-width:170px;text-align:right;font-weight:700}
+  #prodSearch{margin-bottom:2px}
   .price-preview b{color:var(--text)}
   footer{max-width:860px;margin:0 auto;padding:0 20px 30px;text-align:center;color:var(--muted);font-size:13px}
   /* Toggle switch (per produk) — besar & mudah ditekan di HP */
@@ -239,7 +246,10 @@
         <h2 style="flex:1">🛍️ Produk &amp; Margin</h2>
         <button class="btn sm ghost" onclick="loadProducts(true)">↻ Muat ulang</button>
       </div>
-      <p class="muted">Aktifkan produk yang mau dijual di botmu. Margin = harga reseller − harga Blukutuk; harga jual di botmu = harga Blukutuk + margin.</p>
+      <p class="muted">Aktifkan produk yang mau dijual di botmu. Margin bisa <b>persen %</b> dari harga dasar (setelah diskon owner) atau <b>nilai tetap Rp</b>; harga buyer di botmu = harga dasar + margin. Di header tiap kategori ada <b>🤖 auto-margin</b> untuk menerapkan satu method+nilai ke semua variannya (default nonaktif).</p>
+      <label for="prodSearch">🔎 Cari produk / varian</label>
+      <input id="prodSearch" type="search" placeholder="Ketik nama produk atau varian…" autocomplete="off" oninput="onProductSearch(this.value)">
+      <p class="muted" id="prodSearchCount"></p>
       <p class="muted" id="prodCacheNote"></p>
       <div id="productsBox"><p class="muted">⏳ Memuat produk…</p></div>
     </div>
@@ -1363,44 +1373,118 @@ async function clearBanner(){
 }
 
 /* ---------- (1)+(2) produk & margin ---------- */
+/* Ronde 184: margin per varian bisa method 'percent' (persen dari
+   harga dasar setelah diskon owner) atau 'rp' (nilai tetap).
+   Preview buyer+margin Rp selalu tampil sebelum simpan; hitungan
+   cermin reseller.computeResellerPrice di server (diskon floor,
+   margin persen Math.round ke rupiah penuh). */
+function marginMethodOf(v){ return v && v.margin_method === 'percent' ? 'percent' : 'rp'; }
+function marginValueOf(v){
+  if(v && v.margin_value !== undefined && v.margin_value !== null) return Number(v.margin_value) || 0;
+  return Number(v && v.margin_rp || 0);
+}
+function computeMarginPreview(basePrice, discount, method, value){
+  var discountedBase = discount > 0 ? Math.floor(basePrice * (100 - discount) / 100) : basePrice;
+  var margin = method === 'percent' ? Math.round(discountedBase * value / 100) : Math.floor(value);
+  return { discountedBase: discountedBase, margin: margin, price: discountedBase + margin };
+}
+function marginPreviewHtml(basePrice, discount, method, value){
+  var c = computeMarginPreview(basePrice, discount, method, value);
+  var baseHtml = (discount > 0 && c.discountedBase < basePrice)
+    ? '<s>' + rupiah(basePrice) + '</s> <b>' + rupiah(c.discountedBase) + '</b> (diskon ' + discount + '% untukmu)'
+    : rupiah(basePrice);
+  var marginHtml = method === 'percent'
+    ? 'margin ' + value + '% (' + rupiah(c.margin) + ')'
+    : 'margin ' + rupiah(c.margin);
+  return 'Harga dasar ' + baseHtml + ' + ' + marginHtml + ' = harga buyer <b>' + rupiah(c.price) + '</b>';
+}
 function variantHtml(p, v){
-  const margin = Number(v.margin_rp || 0);
+  const method = marginMethodOf(v);
+  const value = marginValueOf(v);
   const discount = Number(v.discount_percent || 0);
-  const discountedBase = Number(v.discounted_base !== undefined && v.discounted_base !== null ? v.discounted_base : Number(v.price||0));
-  const resellerPrice = Number(v.reseller_price !== undefined && v.reseller_price !== null ? v.reseller_price : (discountedBase + margin));
+  const autoApplied = Number(v.auto_applied || 0) === 1;
+  const dis = autoApplied ? ' disabled' : '';
   return '<div class="variant" id="var-' + v.id + '">'
-    + '<div class="flex"><b>' + esc(v.name) + '</b><span class="badge blue">' + rupiah(v.price) + '</span></div>'
+    + '<div class="flex"><b>' + esc(v.name) + '</b><span class="badge blue">' + rupiah(v.price) + '</span>'
+    + (autoApplied ? '<span class="badge ok">🤖 auto-margin kategori</span>' : '') + '</div>'
     + '<div class="row" style="align-items:end">'
-    + '<div><label>Margin (Rp)</label><input type="number" id="margin-' + v.id + '" min="0" step="1" value="' + margin + '" oninput="marginPreview(' + v.id + ',' + Number(v.price||0) + ')"></div>'
-    + '<div><label>Harga reseller</label><div class="price-preview" id="marginPreview-' + v.id + '" data-discount="' + discount + '">Harga dasar ' + (discount > 0 && discountedBase < Number(v.price||0) ? '<s>' + rupiah(v.price) + '</s> <b>' + rupiah(discountedBase) + '</b> (diskon ' + discount + '% untukmu)' : rupiah(v.price)) + ' + margin ' + rupiah(margin) + ' = <b>' + rupiah(resellerPrice) + '</b></div></div>'
+    + '<div><label id="marginLabel-' + v.id + '">Method margin</label>'
+    + '<select id="marginMethod-' + v.id + '" data-prev-method="' + method + '"' + dis + ' onchange="marginMethodChange(' + v.id + ',' + Number(v.price||0) + ')">'
+    + '<option value="percent"' + (method === 'percent' ? ' selected' : '') + '>Persen %</option>'
+    + '<option value="rp"' + (method === 'rp' ? ' selected' : '') + '>Nilai tetap Rp</option>'
+    + '</select></div>'
+    + '<div><label id="marginValueLabel-' + v.id + '">' + (method === 'percent' ? 'Margin (%)' : 'Margin (Rp)') + '</label>'
+    + '<input type="number" id="margin-' + v.id + '" min="0" ' + (method === 'percent' ? 'max="1000" step="0.01"' : 'step="1"') + ' value="' + value + '"' + dis + ' oninput="marginPreview(' + v.id + ',' + Number(v.price||0) + ')"></div>'
     + '</div>'
-    + '<div class="flex"><button class="btn sm" id="marginBtn-' + v.id + '" onclick="saveMargin(' + v.id + ',' + Number(v.price||0) + ')">💾 Simpan Margin</button><span class="muted" id="marginMsg-' + v.id + '"></span></div>'
+    + '<div><label>Harga buyer di botmu</label><div class="price-preview" id="marginPreview-' + v.id + '" data-base="' + Number(v.price||0) + '" data-discount="' + discount + '">'
+    + marginPreviewHtml(Number(v.price||0), discount, method, value) + '</div></div>'
+    + (autoApplied
+      ? '<p class="muted">🤖 Ikut auto-margin kategori — matikan auto di header kategori untuk mengatur varian ini sendiri.</p>'
+      : '<div class="flex"><button class="btn sm" id="marginBtn-' + v.id + '" onclick="saveMargin(' + v.id + ',' + Number(v.price||0) + ')">💾 Simpan Margin</button><span class="muted" id="marginMsg-' + v.id + '"></span></div>')
     + '</div>';
 }
+function readMarginInput(vid){
+  var sel = $('marginMethod-' + vid);
+  var input = $('margin-' + vid);
+  var method = sel && sel.value === 'percent' ? 'percent' : 'rp';
+  var raw = input ? String(input.value).trim().replace(',', '.') : '';
+  var value = raw === '' ? NaN : Number(raw);
+  return { method: method, value: value };
+}
+function validateMarginInput(method, value){
+  if(!isFinite(value)) return 'Isi nilai margin berupa angka dulu ya.';
+  if(method === 'percent'){
+    if(value < 0 || value > 1000) return 'Margin persen harus 0–1000%.';
+    if(Math.abs(value * 100 - Math.round(value * 100)) > 1e-9) return 'Margin persen maksimal 2 angka desimal.';
+  } else if(!Number.isInteger(value) || value < 0) return 'Margin nilai tetap harus bilangan bulat Rp 0 ke atas.';
+  return '';
+}
 function marginPreview(vid, basePrice){
-  const input = $('margin-' + vid);
   const prev = $('marginPreview-' + vid);
-  if(!input || !prev) return;
-  const m = Math.max(0, Math.floor(Number(input.value) || 0));
+  if(!prev) return;
+  var r = readMarginInput(vid);
+  var err = validateMarginInput(r.method, r.value);
+  if(err){ prev.innerHTML = '⚠️ ' + esc(err); return; }
   const discount = Number(prev.getAttribute('data-discount') || 0);
-  const discountedBase = discount > 0 ? Math.floor(basePrice * (100 - discount) / 100) : basePrice;
-  const price = discountedBase + m;
-  prev.innerHTML = 'Harga dasar ' + (discount > 0 && discountedBase < basePrice ? '<s>' + rupiah(basePrice) + '</s> <b>' + rupiah(discountedBase) + '</b> (diskon ' + discount + '% untukmu)' : rupiah(basePrice)) + ' + margin ' + rupiah(m) + ' = <b>' + rupiah(price) + '</b>';
+  prev.innerHTML = marginPreviewHtml(basePrice, discount, r.method, r.value);
+}
+function marginMethodChange(vid, basePrice){
+  var sel = $('marginMethod-' + vid);
+  var input = $('margin-' + vid);
+  var label = $('marginValueLabel-' + vid);
+  if(!sel || !input) return;
+  var prevMethod = sel.getAttribute('data-prev-method') || 'rp';
+  var method = sel.value === 'percent' ? 'percent' : 'rp';
+  var prev = $('marginPreview-' + vid);
+  var discount = prev ? Number(prev.getAttribute('data-discount') || 0) : 0;
+  var discountedBase = discount > 0 ? Math.floor(basePrice * (100 - discount) / 100) : basePrice;
+  var value = Number(input.value);
+  if(isFinite(value) && prevMethod !== method){
+    // Konversi supaya margin Rp-nya kira-kira tetap: Rp -> % dari
+    // dasar diskon, % -> nominal efektif saat ini.
+    if(method === 'percent') value = discountedBase > 0 ? Math.round(value / discountedBase * 10000) / 100 : 0;
+    else value = Math.round(discountedBase * value / 100);
+    input.value = value;
+  }
+  sel.setAttribute('data-prev-method', method);
+  if(label) label.textContent = method === 'percent' ? 'Margin (%)' : 'Margin (Rp)';
+  if(method === 'percent'){ input.setAttribute('max', '1000'); input.setAttribute('step', '0.01'); }
+  else { input.removeAttribute('max'); input.setAttribute('step', '1'); }
+  marginPreview(vid, basePrice);
 }
 async function saveMargin(vid, basePrice){
-  const input = $('margin-' + vid);
   const btn = $('marginBtn-' + vid);
   const msg = $('marginMsg-' + vid);
-  const m = Math.floor(Number(input.value));
-  if(isNaN(m) || m < 0){ if(msg) msg.textContent = 'Margin harus angka 0 ke atas.'; return; }
+  var r = readMarginInput(vid);
+  var err = validateMarginInput(r.method, r.value);
+  if(err){ if(msg) msg.textContent = err; return; }
   btn.disabled = true; btn.textContent = '⏳ Menyimpan…';
   if(msg) msg.textContent = '';
   try{
-    const r = await api('/reseller/variants/' + vid + '/margin', { method:'PUT', body: JSON.stringify({ margin_rp: m }) });
-    const rp = Number(r.reseller_price !== undefined && r.reseller_price !== null ? r.reseller_price : (basePrice + m));
+    const resp = await api('/reseller/variants/' + vid + '/margin', { method:'PUT', body: JSON.stringify({ method: r.method, value: r.value }) });
     marginPreview(vid, basePrice);
-    if(msg) msg.textContent = 'Tersimpan — harga reseller ' + rupiah(rp) + '.';
-    toast('Margin disimpan: ' + rupiah(rp));
+    if(msg) msg.textContent = 'Tersimpan — margin ' + rupiah(resp.margin_rp) + ', harga buyer ' + rupiah(resp.reseller_price) + '.';
+    toast('Margin disimpan: harga buyer ' + rupiah(resp.reseller_price));
     blkCacheDropProducts(); // ronde 118: margin di cache produk sudah berubah
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
@@ -1544,10 +1628,19 @@ async function saveSsLoginUrl(){
 // Produk tanpa grup (group_key ''/tidak dikenal) masuk seksi "Lainnya"
 // supaya produk TIDAK PERNAH disembunyikan. Server lama (tanpa groups)
 // -> satu seksi "Semua Produk" (daftar datar seperti dulu).
-var GROUP_ICONS = { premium:'🛍️', sosmed:'📈', panel:'🖥️', topup:'🎮' };
-function groupProductsForDisplay(products, groups){
+// Ronde 184: autoMargins = [{group_key,enabled,method,value}] dari
+// server ditempel ke seksi-nya ('' = Lainnya) untuk header auto-margin;
+// tanpa baris = auto OFF (default, margin existing tidak tertimpa).
+var GROUP_ICONS = { premium:'🛍️', sosmed:'📈', panel:'🖥️', topup:'🎮', internet:'🌐' };
+function autoMarginByKey(autoMargins){
+  var byKey = {};
+  (autoMargins || []).forEach(function(a){ byKey[String(a.group_key || '')] = a; });
+  return byKey;
+}
+function groupProductsForDisplay(products, groups, autoMargins){
   products = products || [];
-  if(!groups || !groups.length) return [{ key:'', label:'Semua Produk', products: products }];
+  var autoByKey = autoMarginByKey(autoMargins);
+  if(!groups || !groups.length) return [{ key:'', label:'Semua Produk', products: products, auto: null }];
   var byKey = {};
   groups.forEach(function(g){ byKey[g.key] = []; });
   var ungrouped = [];
@@ -1556,9 +1649,35 @@ function groupProductsForDisplay(products, groups){
     if(k && Object.prototype.hasOwnProperty.call(byKey, k)) byKey[k].push(p);
     else ungrouped.push(p);
   });
-  var sections = groups.map(function(g){ return { key:g.key, label:g.label, products: byKey[g.key] }; });
-  if(ungrouped.length) sections.push({ key:'', label:'Lainnya', products: ungrouped });
+  var sections = groups.map(function(g){ return { key:g.key, label:g.label, products: byKey[g.key], auto: autoByKey[g.key] || null }; });
+  if(ungrouped.length) sections.push({ key:'', label:'Lainnya', products: ungrouped, auto: autoByKey[''] || null });
   return sections;
+}
+/* Ronde 184: search client-side atas data yang SUDAH dimuat (tanpa
+   fetch per ketik — aman koneksi lambat). PURE supaya bisa diuji
+   harness. Produk cocok (nama/app/kategori/label grup) -> semua
+   variannya tampil; hanya varian yang cocok -> produk tampil dengan
+   varian itu saja. Hasil tetap terkelompok per kategori karena
+   render-nya lewat groupProductsForDisplay yang sama. */
+function normalizeSearchText(s){ return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+function filterProductsForSearch(products, groups, query){
+  var q = normalizeSearchText(query);
+  products = products || [];
+  if(!q) return products;
+  var tokens = q.split(' ');
+  var labelByKey = {};
+  (groups || []).forEach(function(g){ labelByKey[g.key] = g.label || ''; });
+  var out = [];
+  products.forEach(function(p){
+    var pHay = normalizeSearchText([p.name, p.app, p.category, labelByKey[p.group_key || ''] || ''].join(' '));
+    if(tokens.every(function(t){ return pHay.indexOf(t) !== -1; })){ out.push(p); return; }
+    var vs = (p.variants || []).filter(function(v){
+      var hay = pHay + ' ' + normalizeSearchText(v.name);
+      return tokens.every(function(t){ return hay.indexOf(t) !== -1; });
+    });
+    if(vs.length) out.push(Object.assign({}, p, { variants: vs }));
+  });
+  return out;
 }
 function productHtml(p){
   const variants = (p.variants || []).map(function(v){ return variantHtml(p, v); }).join('');
@@ -1572,14 +1691,122 @@ function productHtml(p){
     + '<div id="prodVariants-' + p.id + '">' + (variants || '<p class="muted">Tidak ada varian aktif.</p>') + '</div>'
     + '</div>';
 }
-function productsHtml(products, groups){
+/* Ronde 184: header auto-margin per kategori — toggle ON/OFF +
+   pilihan method (Persen % / Nilai tetap Rp) + isian nilai +
+   Terapkan. Default OFF (tanpa baris auto di server). ON menerapkan
+   ke SEMUA varian kategori (bukan cuma hasil search); persen =
+   persen yang sama dari harga dasar tiap varian, nilai tetap =
+   nominal Rp yang sama ke semua varian. OFF: nilai terakhir tetap
+   di per-varian dan bisa diatur sendiri lagi. */
+function autoDomKey(key){ return key ? String(key).replace(/[^a-zA-Z0-9_-]/g, '_') : '__lainnya__'; }
+function autoMarginNote(method){
+  return method === 'percent'
+    ? 'Persen yang sama dari harga dasar tiap varian (setelah diskon owner) — varian beda harga, margin Rp-nya ikut beda. Varian baru di kategori ini otomatis ikut.'
+    : 'Nominal Rp yang sama ke semua varian kategori ini. Varian baru di kategori ini otomatis ikut.';
+}
+function autoMarginHtml(s){
+  var auto = s.auto || null;
+  var enabled = !!(auto && Number(auto.enabled) === 1);
+  var method = auto && auto.method === 'rp' ? 'rp' : 'percent';
+  var value = auto && auto.value !== undefined && auto.value !== null ? auto.value : '';
+  var dk = autoDomKey(s.key);
+  var enc = encodeURIComponent(s.key || '');
+  return '<div class="auto-margin" id="autoBox-' + dk + '" data-group-key="' + esc(s.key || '') + '" data-label="' + esc(s.label) + '" data-enabled="' + (enabled ? '1' : '0') + '">'
+    + '<div class="flex">'
+    + '<label class="switch" title="Auto-margin kategori ini"><input type="checkbox" id="autoToggle-' + dk + '" ' + (enabled ? 'checked' : '') + ' onchange="toggleAutoMargin(\'' + enc + '\', this.checked)"><span class="slider"></span></label>'
+    + '<b>🤖 Auto margin kategori</b>'
+    + '<span class="badge ' + (enabled ? 'ok' : 'warn') + '" id="autoState-' + dk + '">' + (enabled ? '🟢 Aktif — semua varian ikut ini' : 'Nonaktif') + '</span>'
+    + '</div>'
+    + '<div class="row" style="align-items:end">'
+    + '<div><label>Method</label><select id="autoMethod-' + dk + '" data-prev-method="' + method + '" data-rp-value="' + (method === 'rp' ? value : '') + '" data-percent-value="' + (method === 'percent' ? value : '') + '" onchange="autoMethodChange(\'' + dk + '\')">'
+    + '<option value="percent"' + (method === 'percent' ? ' selected' : '') + '>Persen %</option>'
+    + '<option value="rp"' + (method === 'rp' ? ' selected' : '') + '>Nilai tetap Rp</option>'
+    + '</select></div>'
+    + '<div><label id="autoValueLabel-' + dk + '">' + (method === 'percent' ? 'Nilai (%)' : 'Nilai (Rp)') + '</label>'
+    + '<input type="number" id="autoValue-' + dk + '" min="0" ' + (method === 'percent' ? 'max="1000" step="0.01" placeholder="mis. 20"' : 'step="1" placeholder="mis. 2000"') + ' value="' + value + '"></div>'
+    + '</div>'
+    + '<p class="muted" id="autoNote-' + dk + '">' + autoMarginNote(method) + '</p>'
+    + '<div class="flex"><button class="btn sm" id="autoBtn-' + dk + '" onclick="saveAutoMargin(\'' + enc + '\', true)">✅ Terapkan ke semua varian</button>'
+    + '<span class="muted" id="autoMsg-' + dk + '"></span></div>'
+    + '</div>';
+}
+function autoMethodChange(dk){
+  var sel = $('autoMethod-' + dk);
+  var input = $('autoValue-' + dk);
+  if(!sel || !input) return;
+  var prevMethod = sel.getAttribute('data-prev-method') || 'percent';
+  var method = sel.value === 'rp' ? 'rp' : 'percent';
+  // Nilai tiap method diingat sendiri-sendiri: 2000 Rp tidak berubah
+  // jadi 2000% hanya karena ganti method.
+  sel.setAttribute(prevMethod === 'rp' ? 'data-rp-value' : 'data-percent-value', input.value);
+  input.value = sel.getAttribute(method === 'rp' ? 'data-rp-value' : 'data-percent-value') || '';
+  sel.setAttribute('data-prev-method', method);
+  var label = $('autoValueLabel-' + dk);
+  if(label) label.textContent = method === 'percent' ? 'Nilai (%)' : 'Nilai (Rp)';
+  if(method === 'percent'){ input.setAttribute('max', '1000'); input.setAttribute('step', '0.01'); input.setAttribute('placeholder', 'mis. 20'); }
+  else { input.removeAttribute('max'); input.setAttribute('step', '1'); input.setAttribute('placeholder', 'mis. 2000'); }
+  var note = $('autoNote-' + dk);
+  if(note) note.textContent = autoMarginNote(method);
+}
+function toggleAutoMargin(encKey, checked){
+  saveAutoMargin(encKey, !!checked);
+}
+async function saveAutoMargin(encKey, enable){
+  var groupKey = decodeURIComponent(encKey || '');
+  var dk = autoDomKey(groupKey);
+  var box = $('autoBox-' + dk);
+  var toggle = $('autoToggle-' + dk);
+  var btn = $('autoBtn-' + dk);
+  var msg = $('autoMsg-' + dk);
+  var sel = $('autoMethod-' + dk);
+  var input = $('autoValue-' + dk);
+  var method = sel && sel.value === 'rp' ? 'rp' : 'percent';
+  var label = box ? (box.getAttribute('data-label') || 'kategori ini') : 'kategori ini';
+  var wasEnabled = box && box.getAttribute('data-enabled') === '1';
+  var body = { group_key: groupKey, enabled: !!enable };
+  if(enable){
+    var raw = input ? String(input.value).trim().replace(',', '.') : '';
+    var value = raw === '' ? NaN : Number(raw);
+    var err = validateMarginInput(method, value);
+    if(err){
+      if(msg) msg.textContent = err;
+      if(toggle) toggle.checked = wasEnabled;
+      return;
+    }
+    var desc = method === 'percent' ? ('margin ' + value + '% dari harga dasar tiap varian') : ('margin tetap ' + rupiah(value) + ' ke semua varian');
+    if(!confirm('Terapkan auto-margin ' + desc + ' ke SEMUA varian kategori "' + label + '"?\n\nMargin per-varian kategori ini akan ditimpa (termasuk yang tidak tampil di hasil pencarian).' + (value === 0 ? '\n\n⚠️ Nilai 0 = semua margin kategori ini jadi Rp0.' : ''))){
+      if(toggle) toggle.checked = wasEnabled;
+      return;
+    }
+    body.method = method;
+    body.value = value;
+  }
+  if(toggle) toggle.disabled = true;
+  if(btn){ btn.disabled = true; btn.textContent = '⏳ Menerapkan…'; }
+  if(msg) msg.textContent = '';
+  try{
+    var r = await api('/reseller/auto-margin', { method:'PUT', body: JSON.stringify(body) });
+    toast(enable
+      ? '🤖 Auto-margin "' + label + '" aktif — ' + r.applied_count + ' varian diterapkan.'
+      : 'Auto-margin "' + label + '" dimatikan — nilai terakhir tetap, per-varian bisa diatur lagi.');
+    blkCacheDropProducts();
+    await loadProducts(true);
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    if(toggle){ toggle.checked = wasEnabled; toggle.disabled = false; }
+    if(btn){ btn.disabled = false; btn.textContent = '✅ Terapkan ke semua varian'; }
+    if(msg) msg.textContent = 'Gagal: ' + (e.message || 'kesalahan tidak diketahui');
+  }
+}
+function productsHtml(products, groups, autoMargins){
   if(!products || !products.length) return '<p class="muted">Belum ada produk Blukutuk yang aktif. Hubungi owner.</p>';
-  var sections = groupProductsForDisplay(products, groups);
+  var sections = groupProductsForDisplay(products, groups, autoMargins);
   return sections.map(function(s){
     if(!s.products.length) return '';
     var icon = s.key ? (GROUP_ICONS[s.key] || '📦') : '📦';
     var head = s.label === 'Semua Produk' ? '' :
-      '<h3>' + icon + ' ' + esc(s.label) + ' <span class="badge">' + s.products.length + ' produk</span></h3>';
+      '<h3>' + icon + ' ' + esc(s.label) + ' <span class="badge">' + s.products.length + ' produk</span></h3>'
+      + autoMarginHtml(s);
     return head + s.products.map(productHtml).join('');
   }).join('');
 }
@@ -1602,9 +1829,69 @@ async function toggleProduct(pid, on){
     if(toggle) toggle.disabled = false;
   }
 }
+/* Ronde 184: state katalog terakhir + query search. Render ulang
+   (search / refresh latar) TIDAK membuang isian margin & auto yang
+   belum tersimpan: nilai input di-snapshot lalu dipulihkan. */
+var lastProductsData = null;
+var productSearchQuery = '';
+var productSearchTimer = null;
+function snapshotCatalogInputs(){
+  var snap = { margins: {}, autos: {} };
+  document.querySelectorAll('input[id^="margin-"]').forEach(function(input){
+    var m = /^margin-(\d+)$/.exec(input.id);
+    if(!m || input.disabled) return;
+    var sel = $('marginMethod-' + m[1]);
+    snap.margins[m[1]] = { method: sel ? sel.value : 'rp', value: input.value };
+  });
+  document.querySelectorAll('input[id^="autoValue-"]').forEach(function(input){
+    var dk = input.id.slice('autoValue-'.length);
+    var sel = $('autoMethod-' + dk);
+    snap.autos[dk] = { method: sel ? sel.value : 'percent', value: input.value };
+  });
+  return snap;
+}
+function restoreCatalogInputs(snap){
+  Object.keys(snap.margins).forEach(function(vid){
+    var input = $('margin-' + vid);
+    var sel = $('marginMethod-' + vid);
+    if(!input || input.disabled) return;
+    if(sel){ sel.value = snap.margins[vid].method; sel.setAttribute('data-prev-method', snap.margins[vid].method); }
+    input.value = snap.margins[vid].value;
+    var prev = $('marginPreview-' + vid);
+    marginPreview(Number(vid), prev ? Number(prev.getAttribute('data-base') || 0) : 0);
+  });
+  Object.keys(snap.autos).forEach(function(dk){
+    var input = $('autoValue-' + dk);
+    var sel = $('autoMethod-' + dk);
+    if(!input) return;
+    if(sel && sel.value !== snap.autos[dk].method){ sel.value = snap.autos[dk].method; autoMethodChange(dk); }
+    input.value = snap.autos[dk].value;
+  });
+}
+function renderProductsFromState(){
+  if(!lastProductsData) return;
+  var snap = snapshotCatalogInputs();
+  var groups = lastProductsData.groups || [];
+  var filtered = filterProductsForSearch(lastProductsData.products || [], groups, productSearchQuery);
+  var box = $('productsBox');
+  if(productSearchQuery && !filtered.length){
+    box.innerHTML = '<p class="muted">🔎 Tidak ada produk/varian yang cocok dengan “' + esc(productSearchQuery) + '”. Coba kata lain ya.</p>';
+  } else {
+    box.innerHTML = productsHtml(filtered, groups, lastProductsData.auto_margins || []);
+  }
+  restoreCatalogInputs(snap);
+  var count = $('prodSearchCount');
+  if(count) count.textContent = productSearchQuery ? (filtered.length + ' produk cocok — hasil tetap terkelompok per kategori.') : '';
+}
+function onProductSearch(value){
+  productSearchQuery = String(value || '').trim();
+  if(productSearchTimer) clearTimeout(productSearchTimer);
+  productSearchTimer = setTimeout(renderProductsFromState, 120);
+}
 /* Render daftar produk dari data (dipakai jalur cache + jalur fetch). */
 function renderProductsBox(r){
-  $('productsBox').innerHTML = productsHtml(r.products || [], r.groups || []);
+  lastProductsData = r;
+  renderProductsFromState();
 }
 async function loadProducts(force){
   // Ronde 118 (SWR) — PRIORITAS: produk adalah tab yang paling lambat
