@@ -111,6 +111,16 @@
   .auto-margin select{max-width:190px}
   .auto-margin input[type="number"]{max-width:170px;text-align:right;font-weight:700}
   #prodSearch{margin-bottom:2px}
+  /* Ronde 185: tab kategori katalog — pill horizontal bisa di-scroll
+     di HP (pola nav#resTabs / panel admin), satu tab = satu kategori. */
+  .cat-tabs{display:flex;gap:8px;padding:10px 2px 4px;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .cat-tabs::-webkit-scrollbar{display:none}
+  .cat-tabs button.cat-tab{flex:0 0 auto;border:1px solid var(--border);background:var(--surface);min-height:44px;padding:10px 14px;border-radius:999px;cursor:pointer;font-size:15px;font-weight:600;color:var(--text);box-shadow:0 2px 8px rgba(30,27,75,.06);white-space:nowrap;font-family:inherit}
+  .cat-tabs button.cat-tab.active{background:linear-gradient(120deg,var(--indigo),var(--violet));color:#fff;border-color:transparent;box-shadow:0 4px 14px rgba(79,70,229,.4)}
+  .cat-tabs button.cat-tab.last-selected{outline:2px dashed var(--indigo);outline-offset:2px}
+  .cat-count{display:inline-block;min-width:22px;padding:1px 7px;border-radius:999px;background:#e0e7ff;color:#3730a3;font-size:12px;font-weight:700;line-height:1.5;text-align:center}
+  .cat-tabs button.cat-tab.active .cat-count{background:rgba(255,255,255,.25);color:#fff}
+  html[data-theme="dark"] .cat-count{background:#2d3252;color:#c7d2fe}
   .price-preview b{color:var(--text)}
   footer{max-width:860px;margin:0 auto;padding:0 20px 30px;text-align:center;color:var(--muted);font-size:13px}
   /* Toggle switch (per produk) — besar & mudah ditekan di HP */
@@ -246,7 +256,7 @@
         <h2 style="flex:1">🛍️ Produk &amp; Margin</h2>
         <button class="btn sm ghost" onclick="loadProducts(true)">↻ Muat ulang</button>
       </div>
-      <p class="muted">Aktifkan produk yang mau dijual di botmu. Margin bisa <b>persen %</b> dari harga dasar (setelah diskon owner) atau <b>nilai tetap Rp</b>; harga buyer di botmu = harga dasar + margin. Di header tiap kategori ada <b>🤖 auto-margin</b> untuk menerapkan satu method+nilai ke semua variannya (default nonaktif).</p>
+      <p class="muted">Aktifkan produk yang mau dijual di botmu. Margin bisa <b>persen %</b> dari harga dasar (setelah diskon owner) atau <b>nilai tetap Rp</b>; harga buyer di botmu = harga dasar + margin. Pilih <b>tab kategori</b> di bawah pencarian — di bawah tab ada <b>🤖 auto-margin</b> untuk kategori terpilih saja (default nonaktif).</p>
       <label for="prodSearch">🔎 Cari produk / varian</label>
       <input id="prodSearch" type="search" placeholder="Ketik nama produk atau varian…" autocomplete="off" oninput="onProductSearch(this.value)">
       <p class="muted" id="prodSearchCount"></p>
@@ -541,6 +551,7 @@ function clearWatchdog(key){ if(_wdTimers[key]){ clearTimeout(_wdTimers[key]); d
 /* ---------- layar ---------- */
 function showLogin(infoMsg){
   clearWatchdog('products'); clearWatchdog('bot');
+  resetCatalogState(); // ronde 185: jangan wariskan tab/isian katalog ke sesi berikutnya
   $('loginView').classList.add('active');
   $('dashView').classList.remove('active');
   hideEl($('whoBox')); hideEl($('logoutBtn')); hideEl($('logoutAllBtn'));
@@ -1419,7 +1430,7 @@ function variantHtml(p, v){
     + '<div><label>Harga buyer di botmu</label><div class="price-preview" id="marginPreview-' + v.id + '" data-base="' + Number(v.price||0) + '" data-discount="' + discount + '">'
     + marginPreviewHtml(Number(v.price||0), discount, method, value) + '</div></div>'
     + (autoApplied
-      ? '<p class="muted">🤖 Ikut auto-margin kategori — matikan auto di header kategori untuk mengatur varian ini sendiri.</p>'
+      ? '<p class="muted">🤖 Ikut auto-margin kategori — matikan auto di menu auto-margin di bawah tab kategori untuk mengatur varian ini sendiri.</p>'
       : '<div class="flex"><button class="btn sm" id="marginBtn-' + v.id + '" onclick="saveMargin(' + v.id + ',' + Number(v.price||0) + ')">💾 Simpan Margin</button><span class="muted" id="marginMsg-' + v.id + '"></span></div>')
     + '</div>';
 }
@@ -1486,6 +1497,15 @@ async function saveMargin(vid, basePrice){
     if(msg) msg.textContent = 'Tersimpan — margin ' + rupiah(resp.margin_rp) + ', harga buyer ' + rupiah(resp.reseller_price) + '.';
     toast('Margin disimpan: harga buyer ' + rupiah(resp.reseller_price));
     blkCacheDropProducts(); // ronde 118: margin di cache produk sudah berubah
+    // Ronde 185: isian ini sudah tersimpan — jangan dianggap belum
+    // tersimpan lagi oleh snapshot lintas tab; data lokal disamakan
+    // dengan server supaya snapshot berikutnya bersih.
+    delete catalogInputState.margins[vid];
+    ((lastProductsData && lastProductsData.products) || []).forEach(function(p){
+      (p.variants || []).forEach(function(v){
+        if(Number(v.id) === Number(vid)){ v.margin_method = r.method; v.margin_value = r.value; v.margin_rp = resp.margin_rp; }
+      });
+    });
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
     if(msg) msg.textContent = 'Gagal: ' + (e.message || 'kesalahan tidak diketahui');
@@ -1714,7 +1734,7 @@ function autoMarginHtml(s){
   return '<div class="auto-margin" id="autoBox-' + dk + '" data-group-key="' + esc(s.key || '') + '" data-label="' + esc(s.label) + '" data-enabled="' + (enabled ? '1' : '0') + '">'
     + '<div class="flex">'
     + '<label class="switch" title="Auto-margin kategori ini"><input type="checkbox" id="autoToggle-' + dk + '" ' + (enabled ? 'checked' : '') + ' onchange="toggleAutoMargin(\'' + enc + '\', this.checked)"><span class="slider"></span></label>'
-    + '<b>🤖 Auto margin kategori</b>'
+    + '<b>🤖 Auto margin kategori — ' + esc(s.label) + '</b>'
     + '<span class="badge ' + (enabled ? 'ok' : 'warn') + '" id="autoState-' + dk + '">' + (enabled ? '🟢 Aktif — semua varian ikut ini' : 'Nonaktif') + '</span>'
     + '</div>'
     + '<div class="row" style="align-items:end">'
@@ -1790,6 +1810,7 @@ async function saveAutoMargin(encKey, enable){
       ? '🤖 Auto-margin "' + label + '" aktif — ' + r.applied_count + ' varian diterapkan.'
       : 'Auto-margin "' + label + '" dimatikan — nilai terakhir tetap, per-varian bisa diatur lagi.');
     blkCacheDropProducts();
+    clearCatalogInputStateForCategory(groupKey); // ronde 185
     await loadProducts(true);
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
@@ -1798,17 +1819,85 @@ async function saveAutoMargin(encKey, enable){
     if(msg) msg.textContent = 'Gagal: ' + (e.message || 'kesalahan tidak diketahui');
   }
 }
-function productsHtml(products, groups, autoMargins){
-  if(!products || !products.length) return '<p class="muted">Belum ada produk Blukutuk yang aktif. Hubungi owner.</p>';
+/* Ronde 185: katalog per tab kategori (pola panel admin) — button
+   tab di atas (di bawah search), klik tab menampilkan HANYA kategori
+   itu + SATU menu auto-margin kategori terpilih di bawah tab, di
+   atas daftar produknya. Label tab persis groups server (+ "Lainnya"
+   dari groupProductsForDisplay bila ada produk tanpa grup), jumlah
+   produk per tab dari katalog penuh. Default: tab pertama yang
+   punya produk. Mode search (query non-kosong): hasil lintas
+   kategori tetap terkelompok berlabel kategori, TANPA auto box
+   berulang (catatan singkat saja); tab terakhir ditandai garis
+   putus-putus (bukan aktif) dan kosongkan search kembali ke tab
+   itu; klik tab saat search = keluar search ke tab tersebut.
+   categoryTabsHtml/pickCategorySection/productsHtml PURE (tanpa DOM)
+   supaya bisa diuji harness. view = {selectedKey, searchQuery,
+   tabSections}; selectedKey null = belum dipilih ('' = Lainnya). */
+function categoryTabsHtml(sections, selectedKey, searchQuery){
+  var searching = !!normalizeSearchText(searchQuery);
+  return '<div class="cat-tabs" role="tablist" aria-label="Kategori produk">'
+    + (sections || []).map(function(s){
+      var isSel = String(s.key || '') === String(selectedKey || '');
+      var active = !searching && isSel;
+      var last = searching && isSel;
+      var icon = s.key ? (GROUP_ICONS[s.key] || '📦') : '📦';
+      return '<button type="button" role="tab" class="cat-tab' + (active ? ' active' : '') + (last ? ' last-selected' : '')
+        + '" data-category-key="' + esc(s.key || '') + '" aria-selected="' + (active ? 'true' : 'false') + '"'
+        + (last ? ' title="Tab terakhir — kosongkan pencarian untuk kembali ke kategori ini"' : '')
+        + ' onclick="selectCategoryTab(\'' + encodeURIComponent(s.key || '') + '\')">'
+        + icon + ' ' + esc(s.label) + ' <span class="cat-count">' + s.products.length + '</span></button>';
+    }).join('')
+    + '</div>';
+}
+function pickCategorySection(sections, selectedKey){
+  sections = sections || [];
+  if(!sections.length) return null;
+  if(selectedKey !== null && selectedKey !== undefined){
+    for(var i = 0; i < sections.length; i++){
+      if(String(sections[i].key || '') === String(selectedKey)) return sections[i];
+    }
+  }
+  for(var j = 0; j < sections.length; j++){
+    if(sections[j].products.length) return sections[j];
+  }
+  return sections[0];
+}
+function productsHtml(products, groups, autoMargins, view){
+  view = view || {};
+  var searching = !!normalizeSearchText(view.searchQuery);
+  if(!searching && (!products || !products.length) && (!groups || !groups.length)){
+    return '<p class="muted">Belum ada produk Blukutuk yang aktif. Hubungi owner.</p>';
+  }
   var sections = groupProductsForDisplay(products, groups, autoMargins);
-  return sections.map(function(s){
-    if(!s.products.length) return '';
-    var icon = s.key ? (GROUP_ICONS[s.key] || '📦') : '📦';
-    var head = s.label === 'Semua Produk' ? '' :
-      '<h3>' + icon + ' ' + esc(s.label) + ' <span class="badge">' + s.products.length + ' produk</span></h3>'
-      + autoMarginHtml(s);
-    return head + s.products.map(productHtml).join('');
-  }).join('');
+  var tabSections = view.tabSections || sections;
+  var picked = pickCategorySection(tabSections, view.selectedKey);
+  var selectedKey = picked ? picked.key : '';
+  var tabs = categoryTabsHtml(tabSections, selectedKey, view.searchQuery);
+  if(searching){
+    var found = sections.filter(function(s){ return s.products.length; });
+    var note = '<div class="note">🔎 <b>Mode pencarian</b> — hasil lintas kategori untuk “' + esc(view.searchQuery)
+      + '”. Auto-margin diatur per tab kategori: kosongkan pencarian, lalu pilih tab kategorinya.</div>';
+    if(!found.length){
+      return tabs + note + '<p class="muted">🔎 Tidak ada produk/varian yang cocok dengan “' + esc(view.searchQuery) + '”. Coba kata lain ya.</p>';
+    }
+    return tabs + note + found.map(function(s){
+      var icon = s.key ? (GROUP_ICONS[s.key] || '📦') : '📦';
+      return '<h3>' + icon + ' ' + esc(s.label) + ' <span class="badge">' + s.products.length + ' produk</span></h3>'
+        + s.products.map(productHtml).join('');
+    }).join('');
+  }
+  var section = pickCategorySection(sections, selectedKey);
+  if(!section) return tabs + '<p class="muted">Belum ada produk Blukutuk yang aktif. Hubungi owner.</p>';
+  if(section.label === 'Semua Produk'){
+    // Server lama tanpa groups: satu tab, tanpa auto box (perilaku lama).
+    return tabs + (section.products.length
+      ? section.products.map(productHtml).join('')
+      : '<p class="muted">Belum ada produk Blukutuk yang aktif. Hubungi owner.</p>');
+  }
+  return tabs + autoMarginHtml(section)
+    + (section.products.length
+      ? section.products.map(productHtml).join('')
+      : '<p class="muted">Belum ada produk di kategori ' + esc(section.label) + '.</p>');
 }
 async function toggleProduct(pid, on){
   const toggle = $('prodToggle-' + pid);
@@ -1829,59 +1918,167 @@ async function toggleProduct(pid, on){
     if(toggle) toggle.disabled = false;
   }
 }
-/* Ronde 184: state katalog terakhir + query search. Render ulang
-   (search / refresh latar) TIDAK membuang isian margin & auto yang
-   belum tersimpan: nilai input di-snapshot lalu dipulihkan. */
+/* Ronde 184+185: state katalog terakhir + query search + tab
+   kategori terpilih. Render ulang (pindah tab / search / refresh
+   latar) TIDAK membuang isian margin & auto yang belum tersimpan:
+   sejak ronde 185 hanya satu kategori (+ satu auto box) yang ada
+   di DOM, jadi isian kotor disimpan di catalogInputState (state JS)
+   dan dipulihkan saat kategorinya tampil lagi — snapshot hanya
+   menyimpan isian yang BEDA dari data server terakhir, isian yang
+   sudah sama dengan server dibuang supaya refresh latar tidak
+   ditimpa nilai basi. selectedCategoryKey null = belum dipilih
+   (default tab pertama berproduk); '' = tab Lainnya yang sah. */
 var lastProductsData = null;
 var productSearchQuery = '';
 var productSearchTimer = null;
+var selectedCategoryKey = null;
+var catalogInputState = { margins: {}, autos: {} };
+function serverMarginStateByVariant(){
+  var byId = {};
+  ((lastProductsData && lastProductsData.products) || []).forEach(function(p){
+    (p.variants || []).forEach(function(v){
+      byId[v.id] = { method: marginMethodOf(v), value: marginValueOf(v) };
+    });
+  });
+  return byId;
+}
+function serverAutoStateByDomKey(){
+  var byDk = {};
+  if(!lastProductsData) return byDk;
+  groupProductsForDisplay(lastProductsData.products || [], lastProductsData.groups || [], lastProductsData.auto_margins || [])
+    .forEach(function(s){
+      var auto = s.auto || null;
+      var method = auto && auto.method === 'rp' ? 'rp' : 'percent';
+      var value = auto && auto.value !== undefined && auto.value !== null ? String(auto.value) : '';
+      byDk[autoDomKey(s.key)] = {
+        method: method, value: value,
+        rpValue: method === 'rp' ? value : '',
+        percentValue: method === 'percent' ? value : ''
+      };
+    });
+  return byDk;
+}
 function snapshotCatalogInputs(){
-  var snap = { margins: {}, autos: {} };
+  var serverMargins = serverMarginStateByVariant();
   document.querySelectorAll('input[id^="margin-"]').forEach(function(input){
     var m = /^margin-(\d+)$/.exec(input.id);
     if(!m || input.disabled) return;
     var sel = $('marginMethod-' + m[1]);
-    snap.margins[m[1]] = { method: sel ? sel.value : 'rp', value: input.value };
+    var cur = { method: sel ? sel.value : 'rp', value: input.value };
+    var srv = serverMargins[m[1]];
+    var same = !!srv && srv.method === cur.method
+      && String(cur.value).trim() !== ''
+      && Number(String(cur.value).replace(',', '.')) === Number(srv.value);
+    if(same) delete catalogInputState.margins[m[1]];
+    else catalogInputState.margins[m[1]] = cur;
   });
+  var serverAutos = serverAutoStateByDomKey();
   document.querySelectorAll('input[id^="autoValue-"]').forEach(function(input){
     var dk = input.id.slice('autoValue-'.length);
     var sel = $('autoMethod-' + dk);
-    snap.autos[dk] = { method: sel ? sel.value : 'percent', value: input.value };
+    if(!sel) return;
+    var method = sel.value === 'rp' ? 'rp' : 'percent';
+    // Nilai tiap method ikut disimpan: 2.000 Rp yang diingat tidak
+    // hilang hanya karena pindah tab saat method persen tampil.
+    var cur = {
+      method: method, value: input.value,
+      rpValue: method === 'rp' ? input.value : (sel.getAttribute('data-rp-value') || ''),
+      percentValue: method === 'percent' ? input.value : (sel.getAttribute('data-percent-value') || '')
+    };
+    var srv = serverAutos[dk];
+    var same = !!srv && srv.method === cur.method && srv.value === String(cur.value)
+      && srv.rpValue === String(cur.rpValue) && srv.percentValue === String(cur.percentValue);
+    if(same) delete catalogInputState.autos[dk];
+    else catalogInputState.autos[dk] = cur;
   });
-  return snap;
+  return catalogInputState;
 }
 function restoreCatalogInputs(snap){
+  snap = snap || catalogInputState;
   Object.keys(snap.margins).forEach(function(vid){
     var input = $('margin-' + vid);
     var sel = $('marginMethod-' + vid);
-    if(!input || input.disabled) return;
-    if(sel){ sel.value = snap.margins[vid].method; sel.setAttribute('data-prev-method', snap.margins[vid].method); }
+    if(!input || input.disabled) return; // kategori lain: state tetap disimpan
+    var method = snap.margins[vid].method === 'percent' ? 'percent' : 'rp';
+    if(sel){ sel.value = method; sel.setAttribute('data-prev-method', method); }
     input.value = snap.margins[vid].value;
+    var label = $('marginValueLabel-' + vid);
+    if(label) label.textContent = method === 'percent' ? 'Margin (%)' : 'Margin (Rp)';
+    if(method === 'percent'){ input.setAttribute('max', '1000'); input.setAttribute('step', '0.01'); }
+    else { input.removeAttribute('max'); input.setAttribute('step', '1'); }
     var prev = $('marginPreview-' + vid);
     marginPreview(Number(vid), prev ? Number(prev.getAttribute('data-base') || 0) : 0);
   });
   Object.keys(snap.autos).forEach(function(dk){
     var input = $('autoValue-' + dk);
     var sel = $('autoMethod-' + dk);
-    if(!input) return;
-    if(sel && sel.value !== snap.autos[dk].method){ sel.value = snap.autos[dk].method; autoMethodChange(dk); }
-    input.value = snap.autos[dk].value;
+    if(!input || !sel) return; // auto box kategori lain: state tetap disimpan
+    var st = snap.autos[dk];
+    sel.value = st.method;
+    sel.setAttribute('data-prev-method', st.method);
+    sel.setAttribute('data-rp-value', st.rpValue || '');
+    sel.setAttribute('data-percent-value', st.percentValue || '');
+    input.value = st.value;
+    autoMethodChange(dk); // samakan label/note/placeholder dengan method
   });
+}
+/* Sesudah auto kategori diterapkan/dimatikan, isian kotor kategori
+   itu sudah superseded oleh hasil server — buang supaya nilai
+   materialisasi yang tampil, bukan isian lama. Kategori lain awet. */
+function clearCatalogInputStateForCategory(groupKey){
+  if(!lastProductsData) return;
+  groupProductsForDisplay(lastProductsData.products || [], lastProductsData.groups || [], lastProductsData.auto_margins || [])
+    .forEach(function(s){
+      if(String(s.key || '') !== String(groupKey || '')) return;
+      delete catalogInputState.autos[autoDomKey(s.key)];
+      s.products.forEach(function(p){
+        (p.variants || []).forEach(function(v){ delete catalogInputState.margins[v.id]; });
+      });
+    });
 }
 function renderProductsFromState(){
   if(!lastProductsData) return;
   var snap = snapshotCatalogInputs();
   var groups = lastProductsData.groups || [];
-  var filtered = filterProductsForSearch(lastProductsData.products || [], groups, productSearchQuery);
+  var all = lastProductsData.products || [];
+  var tabSections = groupProductsForDisplay(all, groups, lastProductsData.auto_margins || []);
+  var picked = pickCategorySection(tabSections, selectedCategoryKey);
+  if(picked) selectedCategoryKey = picked.key;
+  var filtered = filterProductsForSearch(all, groups, productSearchQuery);
   var box = $('productsBox');
-  if(productSearchQuery && !filtered.length){
-    box.innerHTML = '<p class="muted">🔎 Tidak ada produk/varian yang cocok dengan “' + esc(productSearchQuery) + '”. Coba kata lain ya.</p>';
-  } else {
-    box.innerHTML = productsHtml(filtered, groups, lastProductsData.auto_margins || []);
-  }
+  box.innerHTML = productsHtml(filtered, groups, lastProductsData.auto_margins || [], {
+    selectedKey: selectedCategoryKey,
+    searchQuery: productSearchQuery,
+    tabSections: tabSections
+  });
   restoreCatalogInputs(snap);
   var count = $('prodSearchCount');
-  if(count) count.textContent = productSearchQuery ? (filtered.length + ' produk cocok — hasil tetap terkelompok per kategori.') : '';
+  if(count) count.textContent = productSearchQuery
+    ? ('🔎 Mode pencarian — ' + filtered.length + ' produk cocok lintas kategori. Kosongkan pencarian untuk kembali ke tab kategori terakhir.')
+    : '';
+}
+/* Logout / sesi mati (showLogin): tab terpilih, query search, dan
+   isian belum tersimpan milik sesi lama dibuang — reseller lain yang
+   login di browser yang sama tidak mewarisinya. */
+function resetCatalogState(){
+  selectedCategoryKey = null;
+  catalogInputState = { margins: {}, autos: {} };
+  productSearchQuery = '';
+  lastProductsData = null;
+  var input = $('prodSearch');
+  if(input) input.value = '';
+}
+function selectCategoryTab(encKey){
+  snapshotCatalogInputs(); // isian tab lama masuk state sebelum DOM diganti
+  selectedCategoryKey = decodeURIComponent(encKey || '');
+  if(productSearchQuery){
+    // Klik tab saat mode search = keluar search ke tab tersebut.
+    productSearchQuery = '';
+    var input = $('prodSearch');
+    if(input) input.value = '';
+    if(productSearchTimer) clearTimeout(productSearchTimer);
+  }
+  renderProductsFromState();
 }
 function onProductSearch(value){
   productSearchQuery = String(value || '').trim();
