@@ -110,6 +110,14 @@
   .auto-margin .flex{margin-top:4px}
   .auto-margin select{max-width:190px}
   .auto-margin input[type="number"]{max-width:170px;text-align:right;font-weight:700}
+  /* Ronde 186: tampil/sembunyi produk — box massal kategori (garis
+     tegas, beda dari auto-margin yang putus-putus) + toggle per
+     varian. Varian sembunyi kartunya redup + garis putus-putus,
+     isian margin-nya tetap bisa diatur. */
+  .cat-visibility{border:1.5px solid var(--border);border-radius:14px;padding:12px;margin:8px 0 4px;background:var(--surface)}
+  .cat-visibility .flex{margin-top:4px}
+  .variant.is-hidden{opacity:.72;border-style:dashed}
+  .variant .vis-row{margin-top:8px}
   #prodSearch{margin-bottom:2px}
   /* Ronde 185: tab kategori katalog — pill horizontal bisa di-scroll
      di HP (pola nav#resTabs / panel admin), satu tab = satu kategori. */
@@ -256,7 +264,7 @@
         <h2 style="flex:1">🛍️ Produk &amp; Margin</h2>
         <button class="btn sm ghost" onclick="loadProducts(true)">↻ Muat ulang</button>
       </div>
-      <p class="muted">Aktifkan produk yang mau dijual di botmu. Margin bisa <b>persen %</b> dari harga dasar (setelah diskon owner) atau <b>nilai tetap Rp</b>; harga buyer di botmu = harga dasar + margin. Pilih <b>tab kategori</b> di bawah pencarian — di bawah tab ada <b>🤖 auto-margin</b> untuk kategori terpilih saja (default nonaktif).</p>
+      <p class="muted">Aktifkan produk yang mau dijual di botmu. Margin bisa <b>persen %</b> dari harga dasar (setelah diskon owner) atau <b>nilai tetap Rp</b>; harga buyer di botmu = harga dasar + margin. Pilih <b>tab kategori</b> di bawah pencarian — di bawah tab ada <b>🤖 auto-margin</b> (default nonaktif) dan <b>👁️ tampil/sembunyi produk</b> untuk kategori terpilih saja. Tiap varian juga punya toggle <b>👁️ Tampil/Sembunyi</b> sendiri (default tampil): varian sembunyi tidak muncul di katalog botmu dan tidak bisa dibeli di botmu, margin-nya tidak berubah. Produk yang nonaktif tetap tidak tampil walau variannya tampil — aktifkan produknya dulu.</p>
       <label for="prodSearch">🔎 Cari produk / varian</label>
       <input id="prodSearch" type="search" placeholder="Ketik nama produk atau varian…" autocomplete="off" oninput="onProductSearch(this.value)">
       <p class="muted" id="prodSearchCount"></p>
@@ -1409,15 +1417,27 @@ function marginPreviewHtml(basePrice, discount, method, value){
     : 'margin ' + rupiah(c.margin);
   return 'Harga dasar ' + baseHtml + ' + ' + marginHtml + ' = harga buyer <b>' + rupiah(c.price) + '</b>';
 }
+/* Ronde 186: tampil/sembunyi varian — field visible dari server;
+   tidak ada field (cache/server lama) = tampil, default ON persis
+   perilaku lama. Ini ON/OFF PRODUKNYA, terpisah dari margin di
+   bawahnya (isian margin tetap bisa diatur saat sembunyi). */
+function variantVisibleOf(v){ return !(v && Number(v.visible) === 0); }
 function variantHtml(p, v){
   const method = marginMethodOf(v);
   const value = marginValueOf(v);
   const discount = Number(v.discount_percent || 0);
   const autoApplied = Number(v.auto_applied || 0) === 1;
   const dis = autoApplied ? ' disabled' : '';
-  return '<div class="variant" id="var-' + v.id + '">'
+  const vis = variantVisibleOf(v);
+  return '<div class="variant' + (vis ? '' : ' is-hidden') + '" id="var-' + v.id + '">'
     + '<div class="flex"><b>' + esc(v.name) + '</b><span class="badge blue">' + rupiah(v.price) + '</span>'
     + (autoApplied ? '<span class="badge ok">🤖 auto-margin kategori</span>' : '') + '</div>'
+    + '<div class="flex vis-row">'
+    + '<label class="switch" title="Tampilkan varian ini di botmu"><input type="checkbox" id="varToggle-' + v.id + '" ' + (vis ? 'checked' : '') + ' onchange="toggleVariantVisibility(' + v.id + ', this.checked)"><span class="slider"></span></label>'
+    + '<b>👁️ Tampil/Sembunyi varian</b>'
+    + '<span class="badge ' + (vis ? 'ok' : 'warn') + '" id="varVisBadge-' + v.id + '">' + (vis ? 'Tampil di botmu' : 'Sembunyi dari botmu') + '</span>'
+    + '<span class="muted" style="font-size:13px">ON/OFF produknya, bukan margin</span>'
+    + '</div>'
     + '<div class="row" style="align-items:end">'
     + '<div><label id="marginLabel-' + v.id + '">Method margin</label>'
     + '<select id="marginMethod-' + v.id + '" data-prev-method="' + method + '"' + dis + ' onchange="marginMethodChange(' + v.id + ',' + Number(v.price||0) + ')">'
@@ -1701,12 +1721,14 @@ function filterProductsForSearch(products, groups, query){
 }
 function productHtml(p){
   const variants = (p.variants || []).map(function(v){ return variantHtml(p, v); }).join('');
+  const visCount = (p.variants || []).filter(function(v){ return variantVisibleOf(v); }).length;
   return '<div class="prod" id="prod-' + p.id + '">'
     + '<div class="flex">'
     + '<label class="switch" title="Tampilkan produk ini di bot reseller"><input type="checkbox" id="prodToggle-' + p.id + '" ' + (p.enabled ? 'checked' : '') + ' onchange="toggleProduct(' + p.id + ', this.checked)"><span class="slider"></span></label>'
     + '<div style="flex:1;min-width:0"><b>' + esc(p.name) + '</b><br><span class="muted" style="font-size:13px">Grup katalog: ' + esc(p.app || '-') + '</span></div>'
     + (Number(p.maintenance || 0) === 1 ? '<span class="badge bad">🔴 MAINTENANCE</span>' : '')
     + '<span class="badge ' + (p.enabled ? 'ok' : 'warn') + '" id="prodBadge-' + p.id + '">' + (p.enabled ? 'Aktif di botmu' : 'Nonaktif') + '</span>'
+    + '<span class="badge blue" id="prodVisCount-' + p.id + '">' + visCount + '/' + (p.variants || []).length + ' varian tampil</span>'
     + '</div>'
     + '<div id="prodVariants-' + p.id + '">' + (variants || '<p class="muted">Tidak ada varian aktif.</p>') + '</div>'
     + '</div>';
@@ -1748,6 +1770,34 @@ function autoMarginHtml(s){
     + '<p class="muted" id="autoNote-' + dk + '">' + autoMarginNote(method) + '</p>'
     + '<div class="flex"><button class="btn sm" id="autoBtn-' + dk + '" onclick="saveAutoMargin(\'' + enc + '\', true)">✅ Terapkan ke semua varian</button>'
     + '<span class="muted" id="autoMsg-' + dk + '"></span></div>'
+    + '</div>';
+}
+/* Ronde 186: kontrol massal tampil/sembunyi kategori terpilih —
+   dekat menu auto-margin di bawah tab, tapi ini ON/OFF PRODUKNYA
+   (bukan margin). Hanya tampil di tab kategori; mode search tidak
+   menampilkannya (hasil search sebagian varian, cakupan massal
+   akan menyesatkan — pola auto-margin ronde 185), toggle per
+   varian di hasil search tetap bekerja. Bulk hanya menulis
+   varian yang ada sekarang; varian baru default tampil. */
+function categoryVisibilityCounts(s){
+  var total = 0, vis = 0;
+  ((s && s.products) || []).forEach(function(p){
+    (p.variants || []).forEach(function(v){ total++; if(variantVisibleOf(v)) vis++; });
+  });
+  return { total: total, visible: vis };
+}
+function categoryVisibilityHtml(s){
+  var dk = autoDomKey(s.key);
+  var enc = encodeURIComponent(s.key || '');
+  var c = categoryVisibilityCounts(s);
+  return '<div class="cat-visibility" id="catVisBox-' + dk + '" data-group-key="' + esc(s.key || '') + '" data-label="' + esc(s.label) + '">'
+    + '<div class="flex"><b>👁️ Tampil/Sembunyi produk kategori — ' + esc(s.label) + '</b>'
+    + '<span class="badge blue" id="bulkVisCount-' + dk + '">' + c.visible + ' dari ' + c.total + ' varian tampil</span></div>'
+    + '<p class="muted">Tampilkan atau sembunyikan <b>semua varian kategori ini</b> di botmu sekaligus. Margin &amp; auto-margin tidak berubah. Produk yang nonaktif tetap tidak tampil sampai produknya diaktifkan. Varian baru nanti default tampil.</p>'
+    + '<div class="flex">'
+    + '<button class="btn sm green" id="bulkVisOn-' + dk + '" onclick="bulkCategoryVisibility(\'' + enc + '\', true)">✅ Tampilkan semua varian</button>'
+    + '<button class="btn sm danger" id="bulkVisOff-' + dk + '" onclick="bulkCategoryVisibility(\'' + enc + '\', false)">🙈 Sembunyikan semua varian</button>'
+    + '<span class="muted" id="bulkVisMsg-' + dk + '"></span></div>'
     + '</div>';
 }
 function autoMethodChange(dk){
@@ -1876,7 +1926,7 @@ function productsHtml(products, groups, autoMargins, view){
   if(searching){
     var found = sections.filter(function(s){ return s.products.length; });
     var note = '<div class="note">🔎 <b>Mode pencarian</b> — hasil lintas kategori untuk “' + esc(view.searchQuery)
-      + '”. Auto-margin diatur per tab kategori: kosongkan pencarian, lalu pilih tab kategorinya.</div>';
+      + '”. Auto-margin &amp; tampil/sembunyi massal diatur per tab kategori: kosongkan pencarian, lalu pilih tab kategorinya. Toggle 👁️ tampil/sembunyi per varian di hasil ini tetap bisa dipakai.</div>';
     if(!found.length){
       return tabs + note + '<p class="muted">🔎 Tidak ada produk/varian yang cocok dengan “' + esc(view.searchQuery) + '”. Coba kata lain ya.</p>';
     }
@@ -1894,7 +1944,7 @@ function productsHtml(products, groups, autoMargins, view){
       ? section.products.map(productHtml).join('')
       : '<p class="muted">Belum ada produk Blukutuk yang aktif. Hubungi owner.</p>');
   }
-  return tabs + autoMarginHtml(section)
+  return tabs + autoMarginHtml(section) + categoryVisibilityHtml(section)
     + (section.products.length
       ? section.products.map(productHtml).join('')
       : '<p class="muted">Belum ada produk di kategori ' + esc(section.label) + '.</p>');
@@ -1908,6 +1958,11 @@ async function toggleProduct(pid, on){
     const enabled = !!r.enabled;
     if(toggle) toggle.checked = enabled;
     if(badge){ badge.textContent = enabled ? 'Aktif di botmu' : 'Nonaktif'; badge.className = 'badge ' + (enabled ? 'ok' : 'warn'); }
+    // Ronde 186: samakan data lokal supaya pindah tab/search tidak
+    // menampilkan status produk basi dari render berikutnya.
+    ((lastProductsData && lastProductsData.products) || []).forEach(function(p){
+      if(Number(p.id) === Number(pid)) p.enabled = enabled ? 1 : 0;
+    });
     toast(enabled ? 'Produk diaktifkan di botmu.' : 'Produk dinonaktifkan di botmu.');
     blkCacheDropProducts(); // ronde 118: status produk di cache sudah berubah
   }catch(e){
@@ -1916,6 +1971,105 @@ async function toggleProduct(pid, on){
     toast('Gagal mengubah produk: ' + (e.message || 'kesalahan tidak diketahui'));
   }finally{
     if(toggle) toggle.disabled = false;
+  }
+}
+/* Ronde 186: hitungan tampil per produk + massal kategori
+   disegarkan dari data lokal (tanpa render ulang — isian margin/
+   auto yang belum tersimpan di DOM tidak disentuh sama sekali). */
+function updateVisibilityCounts(){
+  if(!lastProductsData) return;
+  (lastProductsData.products || []).forEach(function(p){
+    var el = $('prodVisCount-' + p.id);
+    if(!el) return;
+    var vis = (p.variants || []).filter(function(v){ return variantVisibleOf(v); }).length;
+    el.textContent = vis + '/' + (p.variants || []).length + ' varian tampil';
+  });
+  var sections = groupProductsForDisplay(lastProductsData.products || [], lastProductsData.groups || [], lastProductsData.auto_margins || []);
+  sections.forEach(function(s){
+    var el = $('bulkVisCount-' + autoDomKey(s.key));
+    if(!el) return;
+    var c = categoryVisibilityCounts(s);
+    el.textContent = c.visible + ' dari ' + c.total + ' varian tampil';
+  });
+}
+/* Ronde 186: toggle tampil/sembunyi SATU varian. Tanpa render
+   ulang: badge + kartu + hitungan diperbarui di tempat, data
+   lokal disamakan dengan server supaya pindah tab/search
+   menampilkan status yang benar, dan isian margin/auto yang
+   belum tersimpan awet persis. */
+async function toggleVariantVisibility(vid, on){
+  const toggle = $('varToggle-' + vid);
+  const badge = $('varVisBadge-' + vid);
+  const card = $('var-' + vid);
+  if(toggle) toggle.disabled = true;
+  try{
+    const r = await api('/reseller/variants/' + vid + '/visibility', { method:'PUT', body: JSON.stringify({ visible: !!on }) });
+    const vis = Number(r.visible) === 1;
+    if(toggle) toggle.checked = vis;
+    if(badge){ badge.textContent = vis ? 'Tampil di botmu' : 'Sembunyi dari botmu'; badge.className = 'badge ' + (vis ? 'ok' : 'warn'); }
+    if(card) card.className = 'variant' + (vis ? '' : ' is-hidden');
+    ((lastProductsData && lastProductsData.products) || []).forEach(function(p){
+      (p.variants || []).forEach(function(v){
+        if(Number(v.id) === Number(vid)) v.visible = vis ? 1 : 0;
+      });
+    });
+    updateVisibilityCounts();
+    blkCacheDropProducts(); // status tampil di cache produk sudah berubah
+    toast(vis ? '👁️ Varian ditampilkan di botmu.' : '🙈 Varian disembunyikan dari botmu — tidak muncul di katalog & tidak bisa dibeli di botmu.');
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    if(toggle) toggle.checked = !on; // kembalikan posisi toggle
+    toast('Gagal mengubah tampil/sembunyi varian: ' + (e.message || 'kesalahan tidak diketahui'));
+  }finally{
+    if(toggle) toggle.disabled = false;
+  }
+}
+/* Ronde 186: bulk tampil/sembunyi SEMUA varian kategori terpilih
+   (konfirmasi dulu, hanya kategori itu, hanya reseller login —
+   server yang menegakkan). Sesudah sukses data lokal kategori
+   itu disamakan lalu render ulang lewat renderProductsFromState:
+   snapshot/restore-nya menjaga isian margin/auto belum tersimpan
+   tetap awet (bulk produk tidak supersede isian margin). */
+async function bulkCategoryVisibility(encKey, on){
+  var groupKey = decodeURIComponent(encKey || '');
+  var dk = autoDomKey(groupKey);
+  var box = $('catVisBox-' + dk);
+  var label = box ? (box.getAttribute('data-label') || 'kategori ini') : 'kategori ini';
+  var btnOn = $('bulkVisOn-' + dk);
+  var btnOff = $('bulkVisOff-' + dk);
+  var msg = $('bulkVisMsg-' + dk);
+  if(!confirm((on ? 'Tampilkan' : 'Sembunyikan') + ' SEMUA varian kategori "' + label + '" di botmu?\n\n'
+    + (on
+      ? 'Semua varian kategori ini jadi tampil (produk yang nonaktif tetap tidak tampil sampai produknya diaktifkan).'
+      : 'Semua varian kategori ini sembunyi dari katalog botmu dan tidak bisa dibeli di botmu.')
+    + '\nMargin & auto-margin tidak berubah. Varian baru nanti default tampil.')){
+    return;
+  }
+  if(btnOn) btnOn.disabled = true;
+  if(btnOff) btnOff.disabled = true;
+  if(msg) msg.textContent = '';
+  try{
+    var r = await api('/reseller/category-visibility', { method:'PUT', body: JSON.stringify({ group_key: groupKey, visible: !!on }) });
+    var vis = Number(r.visible) === 1;
+    if(lastProductsData){
+      groupProductsForDisplay(lastProductsData.products || [], lastProductsData.groups || [], lastProductsData.auto_margins || [])
+        .forEach(function(s){
+          if(String(s.key || '') !== String(groupKey || '')) return;
+          s.products.forEach(function(p){
+            (p.variants || []).forEach(function(v){ v.visible = vis ? 1 : 0; });
+          });
+        });
+    }
+    blkCacheDropProducts();
+    toast(vis
+      ? '👁️ Semua varian "' + label + '" ditampilkan — ' + r.applied_count + ' varian.'
+      : '🙈 Semua varian "' + label + '" disembunyikan — ' + r.applied_count + ' varian.');
+    renderProductsFromState();
+  }catch(e){
+    if(e && e.message==='UNAUTHORIZED') return backToLogin();
+    if(btnOn) btnOn.disabled = false;
+    if(btnOff) btnOff.disabled = false;
+    if(msg) msg.textContent = 'Gagal: ' + (e.message || 'kesalahan tidak diketahui');
   }
 }
 /* Ronde 184+185: state katalog terakhir + query search + tab
