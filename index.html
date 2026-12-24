@@ -275,7 +275,7 @@
         <h2 style="flex:1">🛍️ Produk &amp; Margin</h2>
         <button class="btn sm ghost" onclick="loadProducts(true)">↻ Muat ulang</button>
       </div>
-      <p class="muted">Aktifkan produk yang mau dijual di botmu. Margin bisa <b>persen %</b> dari harga dasar (setelah diskon owner) atau <b>nilai tetap Rp</b>; harga buyer di botmu = harga dasar + margin. Pilih <b>tab kategori</b> di bawah pencarian — di bawah tab ada <b>🤖 auto-margin</b> (default nonaktif) dan <b>👁️ tampil/sembunyi produk</b> untuk kategori terpilih saja. Saklar <b>👁️ Tampil/Sembunyi</b> kategori yang di-ON-kan mengaktifkan semua produk kategori itu di botmu + menampilkan semua variannya sekaligus; saklar per varian yang di-ON-kan juga mengaktifkan produk induknya. Varian sembunyi tidak muncul di katalog botmu dan tidak bisa dibeli di botmu, margin-nya tidak berubah. Produk maintenance tetap merah dan belum bisa dibeli sampai owner melepas maintenance; produk bertanda <b>Dimatikan owner</b> tidak bisa dihidupkan dari panel ini.</p>
+      <p class="muted">Aktifkan produk yang mau dijual di botmu. Margin bisa <b>persen %</b> dari harga dasar (setelah diskon owner) atau <b>nilai tetap Rp</b>; harga buyer di botmu = harga dasar + margin. Pilih <b>tab kategori</b> di bawah pencarian — di bawah tab ada <b>🤖 auto-margin</b> (default nonaktif) dan <b>👁️ tampil/sembunyi produk</b> untuk kategori terpilih saja. Saklar <b>👁️ Tampil/Sembunyi</b> kategori yang di-ON-kan mengaktifkan semua produk kategori itu di botmu + menampilkan semua variannya sekaligus, dan yang di-OFF-kan mematikan semua produk + variannya (saklar header produk &amp; variannya ikut OFF semua); saklar header produk ON/OFF juga meng-ON/OFF-kan semua varian produk itu. Saklar per varian yang di-ON-kan mengaktifkan produk induknya tapi hanya varian itu yang hidup (saudara yang OFF tetap OFF), dan yang di-OFF-kan hanya mematikan varian itu (header produk jadi <b>Sebagian</b> bila campuran). Sesudah kategori di-OFF-kan, hidupkan lagi manual per produk/varian — hanya yang kamu ON-kan yang hidup. Varian sembunyi tidak muncul di katalog botmu dan tidak bisa dibeli di botmu, margin-nya tidak berubah. Produk maintenance tetap merah dan belum bisa dibeli sampai owner melepas maintenance; produk bertanda <b>Dimatikan owner</b> tidak bisa dihidupkan dari panel ini.</p>
       <label for="prodSearch">🔎 Cari produk / varian</label>
       <input id="prodSearch" type="search" placeholder="Ketik nama produk atau varian…" autocomplete="off" oninput="onProductSearch(this.value)">
       <p class="muted" id="prodSearchCount"></p>
@@ -1470,6 +1470,68 @@ function productOwnerEnabled(p){ return !p || p.owner_enabled === undefined || p
    perilaku lama. Ini ON/OFF PRODUKNYA, terpisah dari margin di
    bawahnya (isian margin tetap bisa diatur saat sembunyi). */
 function variantVisibleOf(v){ return !(v && Number(v.visible) === 0); }
+/* Ronde 188: SATU state efektif untuk semua saklar + hitungan —
+   varian benar-benar tampil di bot HANYA bila produknya opt-in
+   aktif (p.enabled) DAN visibility variannya ON DAN tidak
+   dimatikan owner (persis katalog bot + guard checkout server).
+   Dulu saklar varian membaca visibility saja dan header produk
+   membaca opt-in saja, jadi sesudah kategori di-OFF-kan (ronde
+   186/187 hanya visibility yang mati) header produk tetap
+   kelihatan ON; sebaliknya produk belum opt-in variannya
+   kelihatan ON padahal bot kosong. State legacy yang tidak
+   konsisten (opt-in ON tapi semua varian sembunyi, atau opt-in
+   OFF tapi visibility masih ON) sekarang tampil OFF apa adanya,
+   tanpa perlu migrasi data. */
+function variantEffectiveVisibleOf(p, v){
+  return productOwnerEnabled(p) && !!(p && Number(p.enabled) === 1) && variantVisibleOf(v);
+}
+/* State saklar header produk: ON = opt-in aktif + semua varian
+   tampil; OFF = opt-in mati / dimatikan owner / tidak ada varian
+   tampil; 'mixed' (Sebagian) = opt-in aktif tapi sebagian varian
+   sembunyi. Klik dari Sebagian/OFF menuju ON semua varian, klik
+   dari ON mematikan produk + semua variannya (server ronde 188). */
+function productVisibilityState(p){
+  if(!productOwnerEnabled(p) || !p || Number(p.enabled) !== 1) return false;
+  var vs = p.variants || [];
+  if(!vs.length) return false;
+  var vis = vs.filter(function(v){ return variantVisibleOf(v); }).length;
+  if(vis === 0) return false;
+  return vis === vs.length ? true : 'mixed';
+}
+function productBadgeOf(p){
+  if(!productOwnerEnabled(p)) return { text: '🔴 Dimatikan owner — tidak bisa dijual', cls: 'badge bad' };
+  var st = productVisibilityState(p);
+  if(st === true) return { text: 'Aktif di botmu', cls: 'badge ok' };
+  if(st === 'mixed') return { text: 'Sebagian tampil di botmu', cls: 'badge warn' };
+  return { text: 'Nonaktif', cls: 'badge warn' };
+}
+/* Samakan saklar header + badge + hitungan + saklar/badge/kartu
+   semua varian satu produk dengan data lokal terbaru, di tempat
+   (tanpa render ulang — isian margin/auto + posisi scroll awet).
+   Elemen yang tidak ada di DOM (mode search menyaring varian)
+   dilewati; render berikutnya membaca data lokal yang sama. */
+function syncProductSwitches(p){
+  if(!p) return;
+  var blocked = !productOwnerEnabled(p);
+  setSwitchState($('prodToggle-' + p.id), productVisibilityState(p));
+  var pb = $('prodBadge-' + p.id);
+  if(pb){ var b = productBadgeOf(p); pb.textContent = b.text; pb.className = b.cls; }
+  var vs = p.variants || [];
+  var visCount = vs.filter(function(v){ return variantEffectiveVisibleOf(p, v); }).length;
+  var cnt = $('prodVisCount-' + p.id);
+  if(cnt) cnt.textContent = visCount + '/' + vs.length + ' varian tampil';
+  vs.forEach(function(v){
+    var vis = variantEffectiveVisibleOf(p, v);
+    setSwitchState($('varToggle-' + v.id), vis);
+    var badge = $('varVisBadge-' + v.id);
+    if(badge){
+      badge.textContent = blocked ? '🔴 Dimatikan owner — tidak tampil' : (vis ? 'Tampil di botmu' : 'Sembunyi dari botmu');
+      badge.className = 'badge ' + (blocked ? 'bad' : (vis ? 'ok' : 'warn'));
+    }
+    var card = $('var-' + v.id);
+    if(card) card.className = 'variant' + (vis ? '' : ' is-hidden');
+  });
+}
 function variantHtml(p, v){
   const method = marginMethodOf(v);
   const value = marginValueOf(v);
@@ -1477,12 +1539,12 @@ function variantHtml(p, v){
   const autoApplied = Number(v.auto_applied || 0) === 1;
   const blocked = !productOwnerEnabled(p);
   const dis = (autoApplied || blocked) ? ' disabled' : '';
-  const vis = variantVisibleOf(v);
+  const vis = variantEffectiveVisibleOf(p, v); // ronde 188: opt-in produk + visibility (state efektif bot)
   return '<div class="variant' + (vis && !blocked ? '' : ' is-hidden') + '" id="var-' + v.id + '">'
     + '<div class="flex"><b>' + esc(v.name) + '</b><span class="badge blue">' + rupiah(v.price) + '</span>'
     + (autoApplied ? '<span class="badge ok">🤖 auto-margin kategori</span>' : '') + '</div>'
     + '<div class="flex vis-row">'
-    + switchHtml('varToggle-' + v.id, vis && !blocked, "toggleVariantVisibility(" + v.id + ", this.getAttribute('aria-checked')!=='true')", 'Tampil/Sembunyi varian ' + v.name, blocked ? 'Dimatikan owner — tidak bisa dihidupkan dari panel reseller' : 'ON = varian tampil + produk induknya aktif di botmu', blocked)
+    + switchHtml('varToggle-' + v.id, vis && !blocked, "toggleVariantVisibility(" + v.id + ", this.getAttribute('aria-checked')!=='true')", 'Tampil/Sembunyi varian ' + v.name, blocked ? 'Dimatikan owner — tidak bisa dihidupkan dari panel reseller' : 'ON = varian ini tampil + produk induknya aktif di botmu (varian saudara yang OFF tetap OFF); OFF = hanya varian ini yang mati', blocked)
     + '<b>👁️ Tampil/Sembunyi varian</b>'
     + (blocked
       ? '<span class="badge bad" id="varVisBadge-' + v.id + '">🔴 Dimatikan owner — tidak tampil</span>'
@@ -1775,15 +1837,15 @@ function filterProductsForSearch(products, groups, query){
 function productHtml(p){
   const variants = (p.variants || []).map(function(v){ return variantHtml(p, v); }).join('');
   const blocked = !productOwnerEnabled(p);
-  const visCount = blocked ? 0 : (p.variants || []).filter(function(v){ return variantVisibleOf(v); }).length;
+  const visCount = (p.variants || []).filter(function(v){ return variantEffectiveVisibleOf(p, v); }).length;
+  const prodState = productVisibilityState(p); // ronde 188: ON/OFF/Sebagian dari state efektif
+  const prodBadge = productBadgeOf(p);
   return '<div class="prod" id="prod-' + p.id + '">'
     + '<div class="flex">'
-    + switchHtml('prodToggle-' + p.id, !!p.enabled && !blocked, "toggleProduct(" + p.id + ", this.getAttribute('aria-checked')!=='true')", 'Aktifkan produk ' + p.name + ' di botmu', blocked ? 'Dimatikan owner — tidak bisa dihidupkan dari panel reseller' : 'Tampilkan produk ini di bot reseller', blocked)
+    + switchHtml('prodToggle-' + p.id, prodState, "toggleProduct(" + p.id + ", this.getAttribute('aria-checked')!=='true')", 'Aktifkan produk ' + p.name + ' di botmu', blocked ? 'Dimatikan owner — tidak bisa dihidupkan dari panel reseller' : 'ON = aktifkan produk + semua variannya; OFF = matikan produk + semua variannya', blocked)
     + '<div style="flex:1;min-width:0"><b>' + esc(p.name) + '</b><br><span class="muted" style="font-size:13px">Grup katalog: ' + esc(p.app || '-') + '</span></div>'
     + (Number(p.maintenance || 0) === 1 ? '<span class="badge bad">🔴 MAINTENANCE</span>' : '')
-    + (blocked
-      ? '<span class="badge bad" id="prodBadge-' + p.id + '">🔴 Dimatikan owner — tidak bisa dijual</span>'
-      : '<span class="badge ' + (p.enabled ? 'ok' : 'warn') + '" id="prodBadge-' + p.id + '">' + (p.enabled ? 'Aktif di botmu' : 'Nonaktif') + '</span>')
+    + '<span class="' + prodBadge.cls + '" id="prodBadge-' + p.id + '">' + prodBadge.text + '</span>'
     + '<span class="badge blue" id="prodVisCount-' + p.id + '">' + visCount + '/' + (p.variants || []).length + ' varian tampil</span>'
     + '</div>'
     + '<div id="prodVariants-' + p.id + '">' + (variants || '<p class="muted">Tidak ada varian aktif.</p>') + '</div>'
@@ -1833,19 +1895,23 @@ function autoMarginHtml(s){
    PRODUKNYA (bukan margin). Ronde 187: SATU saklar kategori
    menggantikan dua tombol lama — ON = aktifkan semua produk
    kategori ini di botmu + tampilkan semua variannya, OFF =
-   sembunyikan semua varian (opt-in produk tetap aktif), keadaan
-   campuran = Sebagian (thumb tengah, klik menuju ON semua).
+   matikan semua produk + variannya (ronde 188: opt-in ikut mati,
+   saklar header/varian ikut OFF semua), keadaan campuran =
+   Sebagian (thumb tengah, klik menuju ON semua). Hitungan +
+   posisi saklar dari state EFEKTIF (opt-in produk + visibility
+   varian), persis yang tampil di bot.
    Hanya tampil di tab kategori; mode search tidak menampilkannya
    (hasil search sebagian varian, cakupan massal akan menyesatkan
    — pola auto-margin ronde 185), saklar per varian di hasil
    search tetap bekerja. Bulk hanya menulis varian yang ada
-   sekarang; varian baru default tampil. Produk dimatikan owner
+   sekarang; varian baru di produk yang OFF tetap tidak tampil
+   sampai di-ON-kan (state efektif). Produk dimatikan owner
    tidak ikut hitungan/saklar dan alasannya ditampilkan. */
 function categoryVisibilityCounts(s){
   var total = 0, vis = 0, blockedProducts = 0;
   ((s && s.products) || []).forEach(function(p){
     if(!productOwnerEnabled(p)){ blockedProducts++; return; }
-    (p.variants || []).forEach(function(v){ total++; if(variantVisibleOf(v)) vis++; });
+    (p.variants || []).forEach(function(v){ total++; if(variantEffectiveVisibleOf(p, v)) vis++; });
   });
   return { total: total, visible: vis, blockedProducts: blockedProducts };
 }
@@ -1861,11 +1927,11 @@ function categoryVisibilityHtml(s){
   return '<div class="cat-visibility" id="catVisBox-' + dk + '" data-group-key="' + esc(s.key || '') + '" data-label="' + esc(s.label) + '">'
     + '<div class="flex"><b>👁️ Tampil/Sembunyi produk kategori — ' + esc(s.label) + '</b>'
     + '<span class="badge blue" id="bulkVisCount-' + dk + '">' + c.visible + ' dari ' + c.total + ' varian tampil</span></div>'
-    + '<p class="muted">Geser saklar <b>ON</b> untuk mengaktifkan <b>semua produk kategori ini</b> di botmu + menampilkan semua variannya sekaligus. <b>OFF</b> menyembunyikan semua varian kategori ini (produknya tetap aktif). <b>Sebagian</b> = sebagian varian tampil, sebagian sembunyi — klik saklarnya untuk ON semua. Margin &amp; auto-margin tidak berubah. Produk maintenance tetap merah &amp; belum bisa dibeli sampai owner melepas maintenance. Varian baru nanti default tampil.</p>'
+    + '<p class="muted">Geser saklar <b>ON</b> untuk mengaktifkan <b>semua produk kategori ini</b> di botmu + menampilkan semua variannya sekaligus. <b>OFF</b> mematikan <b>semua produk + varian kategori ini</b> — saklar header produk &amp; variannya ikut OFF semua, hitungan jadi 0; hidupkan lagi manual per produk/varian (hanya itu yang hidup, saklar kategori jadi <b>Sebagian</b>) atau geser saklar ini ON untuk semuanya. <b>Sebagian</b> = sebagian varian tampil, sebagian mati — klik saklarnya untuk ON semua. Margin &amp; auto-margin tidak berubah. Produk maintenance tetap merah &amp; belum bisa dibeli sampai owner melepas maintenance. Varian baru di produk yang OFF tetap tidak tampil sampai di-ON-kan.</p>'
     + (c.blockedProducts ? '<p class="muted">⚠️ ' + c.blockedProducts + ' produk di kategori ini <b>dimatikan owner</b> — saklar ini tidak bisa menghidupkannya, jadi hitungan di atas tidak termasuk produk itu.</p>' : '')
     + (c.total === 0 ? '<p class="muted">⚠️ Belum ada varian yang bisa dijual di kategori ini saat ini — saklar ON tidak akan menghidupkan apa pun sampai owner mengaktifkan produk/variannya.</p>' : '')
     + '<div class="flex">'
-    + switchHtml('bulkVisToggle-' + dk, categoryVisibilityState(c), "bulkCategoryVisibility('" + enc + "', this.getAttribute('aria-checked')!=='true')", 'Tampil/sembunyi semua produk kategori ' + s.label, 'ON = aktifkan + tampilkan semua, OFF = sembunyikan semua varian kategori ini')
+    + switchHtml('bulkVisToggle-' + dk, categoryVisibilityState(c), "bulkCategoryVisibility('" + enc + "', this.getAttribute('aria-checked')!=='true')", 'Tampil/sembunyi semua produk kategori ' + s.label, 'ON = aktifkan + tampilkan semua produk & varian kategori ini, OFF = matikan semuanya')
     + '<span class="muted" id="bulkVisMsg-' + dk + '"></span></div>'
     + '</div>';
 }
@@ -2019,26 +2085,38 @@ function productsHtml(products, groups, autoMargins, view){
       ? section.products.map(productHtml).join('')
       : '<p class="muted">Belum ada produk di kategori ' + esc(section.label) + '.</p>');
 }
+/* Ronde 188: saklar header produk konsisten dua arah — server
+   menulis opt-in produk + visibility semua variannya dalam satu
+   transaksi (variant_ids di respons). Data lokal disamakan lalu
+   saklar header (ON/OFF/Sebagian) + badge + hitungan + saklar
+   semua varian produk itu + saklar kategori disinkronkan di
+   tempat, tanpa render ulang (isian margin/auto awet). Klik dari
+   Sebagian menuju ON semua; gagal server = saklar kembali ke
+   posisi semula persis. */
 async function toggleProduct(pid, on){
   const toggle = $('prodToggle-' + pid);
-  const badge = $('prodBadge-' + pid);
+  const prevChecked = toggle ? toggle.getAttribute('aria-checked') : null;
+  const prevState = prevChecked === 'mixed' ? 'mixed' : prevChecked === 'true';
   setSwitchState(toggle, !!on);
   if(toggle) toggle.disabled = true;
   try{
     const r = await api('/reseller/products/' + pid, { method:'PUT', body: JSON.stringify({ enabled: on ? 1 : 0 }) });
     const enabled = !!r.enabled;
-    setSwitchState(toggle, enabled);
-    if(badge){ badge.textContent = enabled ? 'Aktif di botmu' : 'Nonaktif'; badge.className = 'badge ' + (enabled ? 'ok' : 'warn'); }
-    // Ronde 186: samakan data lokal supaya pindah tab/search tidak
-    // menampilkan status produk basi dari render berikutnya.
+    const variantIds = Array.isArray(r.variant_ids) ? r.variant_ids.map(Number) : null;
     ((lastProductsData && lastProductsData.products) || []).forEach(function(p){
-      if(Number(p.id) === Number(pid)) p.enabled = enabled ? 1 : 0;
+      if(Number(p.id) !== Number(pid)) return;
+      p.enabled = enabled ? 1 : 0;
+      (p.variants || []).forEach(function(v){
+        if(!variantIds || variantIds.indexOf(Number(v.id)) !== -1) v.visible = enabled ? 1 : 0;
+      });
+      syncProductSwitches(p);
     });
-    toast(enabled ? 'Produk diaktifkan di botmu.' : 'Produk dinonaktifkan di botmu.');
+    updateVisibilityCounts();
+    toast(enabled ? 'Produk + semua variannya diaktifkan di botmu.' : 'Produk + semua variannya dimatikan di botmu.');
     blkCacheDropProducts(); // ronde 118: status produk di cache sudah berubah
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
-    setSwitchState(toggle, !on); // kembalikan posisi saklar
+    setSwitchState(toggle, prevState); // kembalikan posisi saklar persis (termasuk Sebagian)
     toast('Gagal mengubah produk: ' + (e.message || 'kesalahan tidak diketahui'));
   }finally{
     if(toggle) toggle.disabled = false;
@@ -2052,7 +2130,7 @@ function updateVisibilityCounts(){
   (lastProductsData.products || []).forEach(function(p){
     var el = $('prodVisCount-' + p.id);
     if(!el) return;
-    var vis = productOwnerEnabled(p) ? (p.variants || []).filter(function(v){ return variantVisibleOf(v); }).length : 0;
+    var vis = (p.variants || []).filter(function(v){ return variantEffectiveVisibleOf(p, v); }).length; // ronde 188: state efektif
     el.textContent = vis + '/' + (p.variants || []).length + ' varian tampil';
   });
   var sections = groupProductsForDisplay(lastProductsData.products || [], lastProductsData.groups || [], lastProductsData.auto_margins || []);
@@ -2072,36 +2150,36 @@ function updateVisibilityCounts(){
    pindah tab/search menampilkan status yang benar, dan isian
    margin/auto yang belum tersimpan awet persis. Ronde 187: ON
    sekalian mengaktifkan opt-in produk induk di server
-   (product_enabled di respons) — saklar header produknya ikut
-   disinkronkan di tempat; OFF tidak mematikan opt-in produk. */
+   (product_enabled di respons); OFF hanya varian itu (header
+   jadi Sebagian bila campuran). Ronde 188: ON saat induk sedang
+   OFF menyembunyikan saudara di server
+   (hidden_sibling_variant_ids) supaya hanya varian ini yang
+   hidup; header/badge/hitungan disinkronkan dari state efektif
+   lewat syncProductSwitches + updateVisibilityCounts. */
 async function toggleVariantVisibility(vid, on){
   const toggle = $('varToggle-' + vid);
-  const badge = $('varVisBadge-' + vid);
-  const card = $('var-' + vid);
   setSwitchState(toggle, !!on);
   if(toggle) toggle.disabled = true;
   try{
     const r = await api('/reseller/variants/' + vid + '/visibility', { method:'PUT', body: JSON.stringify({ visible: !!on }) });
     const vis = Number(r.visible) === 1;
-    setSwitchState(toggle, vis);
-    if(badge){ badge.textContent = vis ? 'Tampil di botmu' : 'Sembunyi dari botmu'; badge.className = 'badge ' + (vis ? 'ok' : 'warn'); }
-    if(card) card.className = 'variant' + (vis ? '' : ' is-hidden');
-    const activatedPid = Number(r.product_id || 0);
+    const parentPid = Number(r.product_id || 0);
+    const hiddenSiblings = (r.hidden_sibling_variant_ids || []).map(Number);
     ((lastProductsData && lastProductsData.products) || []).forEach(function(p){
       let hasVariant = false;
       (p.variants || []).forEach(function(v){
         if(Number(v.id) === Number(vid)){ v.visible = vis ? 1 : 0; hasVariant = true; }
+        if(hiddenSiblings.indexOf(Number(v.id)) !== -1) v.visible = 0;
       });
-      if(vis && Number(r.product_enabled) === 1 && (Number(p.id) === activatedPid || (!activatedPid && hasVariant))){
-        p.enabled = 1;
-        setSwitchState($('prodToggle-' + p.id), true);
-        const pb = $('prodBadge-' + p.id);
-        if(pb){ pb.textContent = 'Aktif di botmu'; pb.className = 'badge ok'; }
+      if(Number(p.id) === parentPid || (!parentPid && hasVariant)){
+        if(r.product_enabled !== undefined && r.product_enabled !== null) p.enabled = Number(r.product_enabled) === 1 ? 1 : 0;
+        else if(vis) p.enabled = 1;
+        syncProductSwitches(p); // header ON/OFF/Sebagian + badge + semua varian produk ini
       }
     });
     updateVisibilityCounts();
     blkCacheDropProducts(); // status tampil di cache produk sudah berubah
-    toast(vis ? '👁️ Varian ditampilkan di botmu — produk induknya aktif di botmu.' : '🙈 Varian disembunyikan dari botmu — tidak muncul di katalog & tidak bisa dibeli di botmu.');
+    toast(vis ? '👁️ Varian ditampilkan di botmu — produk induknya aktif, varian saudara yang OFF tetap OFF.' : '🙈 Varian disembunyikan dari botmu — tidak muncul di katalog & tidak bisa dibeli di botmu.');
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
     setSwitchState(toggle, !on); // kembalikan posisi saklar
@@ -2110,14 +2188,16 @@ async function toggleVariantVisibility(vid, on){
     if(toggle) toggle.disabled = false;
   }
 }
-/* Ronde 186+187: saklar bulk kategori terpilih (konfirmasi dulu,
+/* Ronde 186+187+188: saklar bulk kategori terpilih (konfirmasi dulu,
    hanya kategori itu, hanya reseller login — server yang
    menegakkan). Saklar geser optimistis saat diklik; konfirmasi
    batal / gagal server = saklar kembali ke posisi semula persis
    (termasuk Sebagian) tanpa panggilan / tanpa state berubah.
    ON sekalian mengaktifkan opt-in semua produk kategori itu di
-   server (activated_product_ids); OFF hanya menyembunyikan semua
-   varian, opt-in produk tetap aktif. Sesudah sukses data lokal
+   server (activated_product_ids); ronde 188 OFF sekalian
+   mematikan opt-in produk yang sama (deactivated_product_ids;
+   product_ids = yang disentuh dua arah) sehingga header produk
+   + varian + hitungan ikut OFF semua. Sesudah sukses data lokal
    disamakan lalu render ulang lewat renderProductsFromState:
    snapshot/restore-nya menjaga isian margin/auto belum tersimpan
    tetap awet (bulk produk tidak supersede isian margin). */
@@ -2131,11 +2211,11 @@ async function bulkCategoryVisibility(encKey, on){
   var prevChecked = toggle ? toggle.getAttribute('aria-checked') : null;
   var prevState = prevChecked === 'mixed' ? 'mixed' : prevChecked === 'true';
   setSwitchState(toggle, !!on);
-  if(!confirm((on ? 'Aktifkan + tampilkan SEMUA produk' : 'Sembunyikan SEMUA varian') + ' kategori "' + label + '" di botmu?\n\n'
+  if(!confirm((on ? 'Aktifkan + tampilkan SEMUA produk + varian' : 'Matikan SEMUA produk + varian') + ' kategori "' + label + '" di botmu?\n\n'
     + (on
       ? 'Semua produk kategori ini yang bisa dijual jadi aktif di botmu dan semua variannya tampil. Produk maintenance tetap merah & belum bisa dibeli sampai owner melepas maintenance; yang dimatikan owner tetap tidak bisa dijual.'
-      : 'Semua varian kategori ini sembunyi dari katalog botmu dan tidak bisa dibeli di botmu. Produknya tetap aktif, jadi ON lagi nanti langsung tampil.')
-    + '\nMargin & auto-margin tidak berubah. Varian baru nanti default tampil.')){
+      : 'Semua produk + varian kategori ini dimatikan di botmu: saklar header produk & variannya ikut OFF semua, tidak muncul di katalog dan tidak bisa dibeli. Hidupkan lagi manual per produk/varian (hanya itu yang hidup), atau saklar kategori ON untuk semuanya.')
+    + '\nMargin & auto-margin tidak berubah.')){
     setSwitchState(toggle, prevState); // batal: saklar kembali ke posisi semula
     return;
   }
@@ -2144,23 +2224,26 @@ async function bulkCategoryVisibility(encKey, on){
   try{
     var r = await api('/reseller/category-visibility', { method:'PUT', body: JSON.stringify({ group_key: groupKey, visible: !!on }) });
     var vis = Number(r.visible) === 1;
-    var activated = {};
-    (r.activated_product_ids || []).forEach(function(id){ activated[Number(id)] = true; });
+    var touched = {};
+    var touchedIds = r.product_ids || (vis ? r.activated_product_ids : r.deactivated_product_ids) || [];
+    touchedIds.forEach(function(id){ touched[Number(id)] = true; });
+    var hasTouched = touchedIds.length > 0;
     if(lastProductsData){
       groupProductsForDisplay(lastProductsData.products || [], lastProductsData.groups || [], lastProductsData.auto_margins || [])
         .forEach(function(s){
           if(String(s.key || '') !== String(groupKey || '')) return;
           s.products.forEach(function(p){
             if(!productOwnerEnabled(p)) return; // dimatikan owner tidak ikut berubah
+            if(hasTouched && !touched[Number(p.id)]) return; // hanya produk cakupan server
             (p.variants || []).forEach(function(v){ v.visible = vis ? 1 : 0; });
-            if(vis && activated[Number(p.id)]) p.enabled = 1;
+            p.enabled = vis ? 1 : 0; // ronde 188: opt-in mengikuti saklar dua arah
           });
         });
     }
     blkCacheDropProducts();
     toast(vis
-      ? '👁️ Semua varian "' + label + '" ditampilkan — ' + r.applied_count + ' varian' + (r.activated_product_count ? ', ' + r.activated_product_count + ' produk diaktifkan di botmu' : '') + '.'
-      : '🙈 Semua varian "' + label + '" disembunyikan — ' + r.applied_count + ' varian. Produknya tetap aktif.');
+      ? '👁️ Semua produk + varian "' + label + '" diaktifkan — ' + r.applied_count + ' varian' + ((r.activated_product_count || r.product_count) ? ', ' + (r.activated_product_count || r.product_count) + ' produk aktif di botmu' : '') + '.'
+      : '🙈 Semua produk + varian "' + label + '" dimatikan — ' + r.applied_count + ' varian' + ((r.deactivated_product_count || r.product_count) ? ', ' + (r.deactivated_product_count || r.product_count) + ' produk OFF' : '') + '. Hidupkan lagi manual per produk/varian bila perlu.');
     renderProductsFromState();
   }catch(e){
     if(e && e.message==='UNAUTHORIZED') return backToLogin();
